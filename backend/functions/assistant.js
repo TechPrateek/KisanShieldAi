@@ -26,21 +26,24 @@ exports.handler = async (event) => {
   }
 
   const language = body.language === 'hi' ? 'hi' : 'en';
-  const weatherData = body.weatherData && body.weatherData.hourly
-    ? body.weatherData
-    : { hourly: { time: [], temperature_2m: [15] }, daily: {} };
+  if (!body.weatherData || typeof body.weatherData !== 'object') {
+    return errorResponse(400, 'weatherData with forecast temperature readings is required', 'INVALID_WEATHER_DATA');
+  }
 
   try {
     const result = await generateAssistantResponse({
       question,
       cropId: cs.cropId,
       growthStage: cs.stageId,
-      weatherData,
+      weatherData: body.weatherData,
       locationLabel: typeof body.locationLabel === 'string' ? body.locationLabel.slice(0, 120) : 'India',
       language,
     });
     return jsonResponse(200, result);
   } catch (err) {
+    if (err?.name === 'RiskValidationError') {
+      return errorResponse(400, err.message, 'INVALID_WEATHER_DATA');
+    }
     console.error('[assistant.handler] error:', err?.message || err);
     return errorResponse(500, 'Assistant failed to generate advisory', 'ASSISTANT_ERROR');
   }

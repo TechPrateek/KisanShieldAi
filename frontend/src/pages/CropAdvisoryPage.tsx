@@ -193,7 +193,11 @@ export const CropAdvisoryPage: React.FC<CropAdvisoryPageProps> = ({
                 max={30}
                 step={0.5}
                 value={simMinTemp}
-                onChange={(e) => setSimMinTemp(Number(e.target.value))}
+                onChange={(e) => {
+                  const nextMin = Number(e.target.value);
+                  setSimMinTemp(nextMin);
+                  if (nextMin > simMaxTemp) setSimMaxTemp(nextMin);
+                }}
                 className="w-full accent-emerald-700"
               />
             </label>
@@ -209,7 +213,11 @@ export const CropAdvisoryPage: React.FC<CropAdvisoryPageProps> = ({
                 max={46}
                 step={0.5}
                 value={simMaxTemp}
-                onChange={(e) => setSimMaxTemp(Number(e.target.value))}
+                onChange={(e) => {
+                  const nextMax = Number(e.target.value);
+                  setSimMaxTemp(nextMax);
+                  if (nextMax < simMinTemp) setSimMinTemp(nextMax);
+                }}
                 className="w-full accent-emerald-700"
               />
             </label>

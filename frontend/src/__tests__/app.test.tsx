@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import App from '../App';
-import { assessCropRisks, simulateWeatherAssessment } from '../utils/riskEngine';
+import { RiskValidationError, assessCropRisks, simulateWeatherAssessment } from '../utils/riskEngine';
 import { createGreaterNoidaDemoForecast } from '../utils/demoData';
 import { getCachedWeather, saveCachedWeather, clearCachedWeather } from '../services/api';
 
@@ -97,5 +97,23 @@ describe('KisanShield Frontend & Risk Engine', () => {
     fireEvent.click(screen.getByRole('button', { name: /Crop Advisory/i }));
     expect(await screen.findByText('Consecutive Dry Days')).toBeInTheDocument();
     expect(screen.getByText(/Consider light evening irrigation if soil is dry/i)).toBeInTheDocument();
+  });
+
+  it('rejects missing weather data and invalid simulator inputs on client engine', () => {
+    expect(() =>
+      assessCropRisks({ hourly: { time: [], temperature_2m: [] }, daily: {} } as never, 'wheat', 'vegetative'),
+    ).toThrow(RiskValidationError);
+    expect(() =>
+      simulateWeatherAssessment({
+        minTemp: 30,
+        maxTemp: 15,
+        rain24h: 0,
+        windKmh: 10,
+        humidity: 65,
+        dryDays: 0,
+        cropId: 'wheat',
+        stageId: 'vegetative',
+      }),
+    ).toThrow(RiskValidationError);
   });
 });

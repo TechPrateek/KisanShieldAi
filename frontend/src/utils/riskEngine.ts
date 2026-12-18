@@ -333,14 +333,43 @@ function elevateLevel(level: RiskLevel, factor: number): RiskLevel {
   return level;
 }
 
+export class RiskValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RiskValidationError';
+  }
+}
+
+function round1(n: number): number {
+  const r = Math.round(n * 10) / 10;
+  return Object.is(r, -0) ? 0 : r;
+}
+
+function requireFiniteInRange(
+  obj: Record<string, unknown>,
+  key: string,
+  min: number,
+  max: number,
+  optionalDefault?: number,
+): number {
+  const hasKey = Object.prototype.hasOwnProperty.call(obj, key);
+  if (!hasKey) {
+    if (optionalDefault !== undefined) return optionalDefault;
+    throw new RiskValidationError(`${key} is required and must be a finite number`);
+  }
+  const val = obj[key];
+  if (typeof val !== 'number' || !Number.isFinite(val)) {
+    throw new RiskValidationError(`${key} must be a finite number`);
+  }
+  if (val < min || val > max) {
+    throw new RiskValidationError(`${key} must be between ${min} and ${max}`);
+  }
+  return val;
+}
+
 function safeMax(arr: (number | null | undefined)[], fallback = 0): number {
   const nums = arr.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
   return nums.length ? Math.max(...nums) : fallback;
-}
-
-function safeMin(arr: (number | null | undefined)[], fallback = 0): number {
-  const nums = arr.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
-  return nums.length ? Math.min(...nums) : fallback;
 }
 
 function safeSum(arr: (number | null | undefined)[]): number {
@@ -363,36 +392,52 @@ export function assessCropRisks(
   cropId: CropId = 'wheat',
   stageId: GrowthStageId = 'vegetative',
 ): CropRiskAssessment {
+  if (!weatherData || typeof weatherData !== 'object') {
+    throw new RiskValidationError('Missing weather forecast data; cannot assess crop risk');
+  }
   const crop = CROPS[cropId] || CROPS.wheat;
   const stage = GROWTH_STAGES[stageId] || GROWTH_STAGES.vegetative;
   const sens = crop.stageSensitivity[stage.id] || crop.stageSensitivity.vegetative;
   const th = crop.thresholds;
 
-  const hourly = weatherData.hourly;
-  const daily = weatherData.daily || {};
+  const hourly = weatherData.hourly && typeof weatherData.hourly === 'object' ? weatherData.hourly : ({} as WeatherForecast['hourly']);
+  const daily = weatherData.daily && typeof weatherData.daily === 'object' ? weatherData.daily : {};
 
-  const temps = hourly.temperature_2m || [];
-  const times = hourly.time || [];
-  const humidity = hourly.relative_humidity_2m || [];
-  const precipHourly = hourly.precipitation || [];
-  const winds = hourly.wind_speed_10m || [];
-  const gusts = hourly.wind_gusts_10m || [];
-  const soilMoisture = hourly.soil_moisture_0_to_1cm || [];
+  const temps = Array.isArray(hourly.temperature_2m) ? hourly.temperature_2m : [];
+  const times = Array.isArray(hourly.time) ? hourly.time : [];
+  const humidity = Array.isArray(hourly.relative_humidity_2m) ? hourly.relative_humidity_2m : [];
+  const precipHourly = Array.isArray(hourly.precipitation) ? hourly.precipitation : [];
+  const winds = Array.isArray(hourly.wind_speed_10m) ? hourly.wind_speed_10m : [];
+  const gusts = Array.isArray(hourly.wind_gusts_10m) ? hourly.wind_gusts_10m : [];
+  const soilMoisture = Array.isArray(hourly.soil_moisture_0_to_1cm) ? hourly.soil_moisture_0_to_1cm : [];
 
-  const dailyMaxTemps = daily.temperature_2m_max || [];
-  const dailyMinTemps = daily.temperature_2m_min || [];
-  const dailyRainSum = daily.precipitation_sum || [];
-  const dailyWindMax = daily.wind_speed_10m_max || [];
-  const dailyTimes = daily.time || [];
+  const dailyMaxTemps = Array.isArray(daily.temperature_2m_max) ? daily.temperature_2m_max : [];
+  const dailyMinTemps = Array.isArray(daily.temperature_2m_min) ? daily.temperature_2m_min : [];
+  const dailyRainSum = Array.isArray(daily.precipitation_sum) ? daily.precipitation_sum : [];
+  const dailyWindMax = Array.isArray(daily.wind_speed_10m_max) ? daily.wind_speed_10m_max : [];
+  const dailyTimes = Array.isArray(daily.time) ? daily.time : [];
 
   const temps24 = temps.slice(0, 24);
   const winds24 = winds.slice(0, 24);
   const gusts24 = gusts.slice(0, 24);
   const precip24 = precipHourly.slice(0, 24);
 
-  const minHourlyTemp = safeMin(temps24.length ? temps24 : temps, safeMin(dailyMinTemps, 15));
-  const minDailyTemp = safeMin(dailyMinTemps, minHourlyTemp);
-  const effectiveMinTemp = Math.min(minHourlyTemp, minDailyTemp);
+  const validHourlyTemps = (temps24.length ? temps24 : temps).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  const validDailyMin = dailyMinTemps.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  const validDailyMax = dailyMaxTemps.slice(0, 3).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+
+  if (!validHourlyTemps.length && !validDailyMin.length && !validDailyMax.length) {
+    throw new RiskValidationError('Missing or invalid weather temperature data; cannot assess crop risk');
+  }
+
+  const minHourlyTemp = validHourlyTemps.length
+    ? Math.min(...validHourlyTemps)
+    : validDailyMin.length ? Math.min(...validDailyMin) : Math.min(...validDailyMax);
+  const minDailyTemp = validDailyMin.length ? Math.min(...validDailyMin) : minHourlyTemp;
+  const effectiveMinTemp = round1(Math.min(minHourlyTemp, minDailyTemp));
+  if (effectiveMinTemp < -90 || effectiveMinTemp > 70) {
+    throw new RiskValidationError('Weather minimum temperature is outside physically valid range (-90..70 °C)');
+  }
   const minTempIdx = temps.indexOf(minHourlyTemp);
   const minTempTime = minTempIdx >= 0 ? formatHourIST(times[minTempIdx]) : dailyTimes[0] || 'upcoming night';
 
@@ -402,9 +447,14 @@ export function assessCropRisks(
   else if (effectiveMinTemp <= th.frost.moderate) baseFrost = 'moderate';
   const frostLevel = elevateLevel(baseFrost, sens.frost);
 
-  const maxHourlyTemp = safeMax(temps24.length ? temps24 : temps, safeMax(dailyMaxTemps, 25));
-  const maxDailyTemp = safeMax(dailyMaxTemps.slice(0, 3), maxHourlyTemp);
-  const effectiveMaxTemp = Math.max(maxHourlyTemp, maxDailyTemp);
+  const maxHourlyTemp = validHourlyTemps.length
+    ? Math.max(...validHourlyTemps)
+    : validDailyMax.length ? Math.max(...validDailyMax) : Math.max(...validDailyMin);
+  const maxDailyTemp = validDailyMax.length ? Math.max(...validDailyMax) : maxHourlyTemp;
+  const effectiveMaxTemp = round1(Math.max(maxHourlyTemp, maxDailyTemp));
+  if (effectiveMaxTemp < -90 || effectiveMaxTemp > 70) {
+    throw new RiskValidationError('Weather maximum temperature is outside physically valid range (-90..70 °C)');
+  }
   const maxTempIdx = temps.indexOf(maxHourlyTemp);
   const maxTempTime = maxTempIdx >= 0 ? formatHourIST(times[maxTempIdx]) : dailyTimes[0] || 'afternoon';
 
@@ -414,8 +464,8 @@ export function assessCropRisks(
   else if (effectiveMaxTemp >= th.heatStress.moderate) baseHeat = 'moderate';
   const heatLevel = elevateLevel(baseHeat, sens.heatStress);
 
-  const rain24h = Math.max(safeSum(precip24), safeMax(dailyRainSum.slice(0, 2), 0));
-  const peakHourlyRain = safeMax(precip24, 0);
+  const rain24h = round1(Math.max(safeSum(precip24), safeMax(dailyRainSum.slice(0, 2), 0)));
+  const peakHourlyRain = round1(safeMax(precip24, 0));
   const maxRainDayVal = safeMax(dailyRainSum, rain24h);
   const maxRainDayIdx = dailyRainSum.indexOf(maxRainDayVal);
   const rainPeakLabel = maxRainDayIdx >= 0 && dailyTimes[maxRainDayIdx] ? dailyTimes[maxRainDayIdx] : 'next 24–48h';
@@ -426,9 +476,9 @@ export function assessCropRisks(
   else if (rain24h >= th.heavyRainfall24h.moderate || peakHourlyRain >= 6) baseRain = 'moderate';
   const rainLevel = elevateLevel(baseRain, sens.heavyRainfall);
 
-  const maxWind = Math.max(safeMax(winds24, 0), safeMax(dailyWindMax.slice(0, 2), 0));
-  const maxGust = safeMax(gusts24, maxWind);
-  const effectiveWind = Math.max(maxWind, maxGust * 0.85);
+  const maxWind = round1(Math.max(safeMax(winds24, 0), safeMax(dailyWindMax.slice(0, 2), 0)));
+  const maxGust = round1(safeMax(gusts24, maxWind));
+  const effectiveWind = round1(Math.max(maxWind, maxGust * 0.85));
   const windIdx = winds.indexOf(safeMax(winds24, 0));
   const windTime = windIdx >= 0 ? formatHourIST(times[windIdx]) : 'forecast window';
 
@@ -438,8 +488,9 @@ export function assessCropRisks(
   else if (effectiveWind >= th.strongWindKmh.moderate) baseWind = 'moderate';
   const windLevel = elevateLevel(baseWind, sens.strongWinds);
 
-  const total7DayRain = safeSum(dailyRainSum.length ? dailyRainSum : precipHourly);
-  const avgHumidity = safeAvg(humidity.slice(0, 24), 55);
+  const total7DayRain = round1(safeSum(dailyRainSum.length ? dailyRainSum : precipHourly));
+  const avgHumidityRaw = safeAvg(humidity.slice(0, 24), null);
+  const avgHumidity = avgHumidityRaw !== null ? Math.round(avgHumidityRaw) : null;
   const avgSoilMoisture = safeAvg(soilMoisture.slice(0, 24), null);
   const dryDaysCount = dailyRainSum.length ? dailyRainSum.filter((r) => (r ?? 0) < 1).length : total7DayRain < 1 ? 3 : 0;
 
@@ -447,16 +498,16 @@ export function assessCropRisks(
   const lowSoil = avgSoilMoisture !== null && avgSoilMoisture < 0.14;
   const veryLowSoil = avgSoilMoisture !== null && avgSoilMoisture < 0.09;
   if (
-    (total7DayRain < 2 && effectiveMaxTemp >= th.waterStressTemp + 4 && (avgHumidity ?? 55) < 38) ||
+    (avgHumidity !== null && total7DayRain < 2 && effectiveMaxTemp >= th.waterStressTemp + 4 && avgHumidity < 38) ||
     (veryLowSoil && total7DayRain < 2 && effectiveMaxTemp >= th.waterStressTemp)
   ) {
     baseWater = 'critical';
   } else if (
-    (total7DayRain < 3 && effectiveMaxTemp >= th.waterStressTemp + 1 && (avgHumidity ?? 55) < 48) ||
+    (avgHumidity !== null && total7DayRain < 3 && effectiveMaxTemp >= th.waterStressTemp + 1 && avgHumidity < 48) ||
     (lowSoil && total7DayRain < 3)
   ) {
     baseWater = 'high';
-  } else if (dryDaysCount >= 5 && effectiveMaxTemp >= th.waterStressTemp - 2 && (avgHumidity ?? 55) < 60) {
+  } else if (avgHumidity !== null && dryDaysCount >= 5 && effectiveMaxTemp >= th.waterStressTemp - 2 && avgHumidity < 60) {
     baseWater = 'moderate';
   }
   const waterLevel = elevateLevel(baseWater, sens.waterStress);
@@ -641,6 +692,20 @@ export function simulateWeatherAssessment(params: {
   cropId: CropId;
   stageId: GrowthStageId;
 }): CropRiskAssessment {
+  if (!params || typeof params !== 'object') {
+    throw new RiskValidationError('Simulation parameters must be an object');
+  }
+  const raw = params as unknown as Record<string, unknown>;
+  const minTemp = requireFiniteInRange(raw, 'minTemp', -60, 65);
+  const maxTemp = requireFiniteInRange(raw, 'maxTemp', -60, 65);
+  if (minTemp > maxTemp) {
+    throw new RiskValidationError('minTemp cannot be greater than maxTemp');
+  }
+  const rain24h = requireFiniteInRange(raw, 'rain24h', 0, 2000);
+  const windKmh = requireFiniteInRange(raw, 'windKmh', 0, 400);
+  const humidity = requireFiniteInRange(raw, 'humidity', 0, 100, 55);
+  const dryDays = requireFiniteInRange(raw, 'dryDays', 0, 365, 3);
+
   const now = new Date();
   const istBaseDate = new Date(now.getTime() + 5.5 * 3600_000).toISOString().slice(0, 10);
   const times = Array.from({ length: 24 }, (_, i) => `${istBaseDate}T${String(i).padStart(2, '0')}:00`);
@@ -650,13 +715,13 @@ export function simulateWeatherAssessment(params: {
       : i <= 14
         ? 0.5 - 0.5 * Math.cos(((i - 5) / 9) * Math.PI)
         : 0.5 + 0.5 * Math.cos(((i - 14) / 15) * Math.PI);
-    return Number((params.minTemp + (params.maxTemp - params.minTemp) * ratio).toFixed(1));
+    return Number((minTemp + (maxTemp - minTemp) * ratio).toFixed(1));
   });
-  const perHourRain = Number((params.rain24h / 6).toFixed(2));
+  const perHourRain = Number((rain24h / 6).toFixed(2));
   const precip = times.map((_, i) => (i >= 6 && i < 12 ? perHourRain : 0));
-  const clampedDry = Math.max(0, Math.min(7, Math.round(params.dryDays)));
+  const clampedDry = Math.max(0, Math.min(7, Math.round(dryDays)));
   const dailyRain = Array.from({ length: 7 }, (_, d) => {
-    if (d === 0) return params.rain24h;
+    if (d === 0) return rain24h;
     if (d === 1) return 0;
     return d <= clampedDry ? 0 : 1.2;
   });
@@ -669,34 +734,34 @@ export function simulateWeatherAssessment(params: {
     coordinates: { latitude: 28.4744, longitude: 77.504 },
     current: {
       time: times[0],
-      temperature: params.minTemp,
-      apparentTemperature: params.minTemp,
-      humidity: params.humidity,
-      windSpeed: params.windKmh,
-      windGusts: params.windKmh,
+      temperature: minTemp,
+      apparentTemperature: minTemp,
+      humidity,
+      windSpeed: windKmh,
+      windGusts: windKmh,
       precipitation: perHourRain,
-      rainProbability: params.rain24h > 0 ? 80 : 10,
+      rainProbability: rain24h > 0 ? 80 : 10,
       soilTemperature: null,
       soilMoisture: null,
       sunrise: null,
       sunset: null,
-      weatherCode: params.rain24h > 10 ? 63 : 1,
+      weatherCode: rain24h > 10 ? 63 : 1,
       condition: { en: 'Simulated scenario', hi: 'काल्पनिक परिदृश्य', icon: 'partly-cloudy' },
     },
     hourly: {
       time: times,
       temperature_2m: temps,
-      relative_humidity_2m: Array(24).fill(params.humidity),
+      relative_humidity_2m: Array(24).fill(humidity),
       precipitation: precip,
-      wind_speed_10m: Array(24).fill(params.windKmh),
-      wind_gusts_10m: Array(24).fill(params.windKmh),
+      wind_speed_10m: Array(24).fill(windKmh),
+      wind_gusts_10m: Array(24).fill(windKmh),
     },
     daily: {
       time: Array.from({ length: 7 }, (_, d) => new Date(now.getTime() + d * 86400_000).toISOString().slice(0, 10)),
-      temperature_2m_min: Array(7).fill(params.minTemp),
-      temperature_2m_max: Array(7).fill(params.maxTemp),
+      temperature_2m_min: Array(7).fill(minTemp),
+      temperature_2m_max: Array(7).fill(maxTemp),
       precipitation_sum: dailyRain,
-      wind_speed_10m_max: Array(7).fill(params.windKmh),
+      wind_speed_10m_max: Array(7).fill(windKmh),
     },
   };
 

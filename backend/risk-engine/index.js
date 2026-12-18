@@ -45,6 +45,34 @@ function elevateLevel(level, factor) {
   return level;
 }
 
+class RiskValidationError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'RiskValidationError';
+  }
+}
+
+function round1(n) {
+  const r = Math.round(n * 10) / 10;
+  return Object.is(r, -0) ? 0 : r;
+}
+
+function requireFiniteInRange(obj, key, min, max, optionalDefault = undefined) {
+  const hasKey = Object.prototype.hasOwnProperty.call(obj, key);
+  if (!hasKey) {
+    if (optionalDefault !== undefined) return optionalDefault;
+    throw new RiskValidationError(`${key} is required and must be a finite number`);
+  }
+  const val = obj[key];
+  if (typeof val !== 'number' || !Number.isFinite(val)) {
+    throw new RiskValidationError(`${key} must be a finite number`);
+  }
+  if (val < min || val > max) {
+    throw new RiskValidationError(`${key} must be between ${min} and ${max}`);
+  }
+  return val;
+}
+
 function safeMax(arr, fallback = 0) {
   const nums = arr.filter((v) => typeof v === 'number' && Number.isFinite(v));
   return nums.length ? Math.max(...nums) : fallback;
@@ -72,16 +100,19 @@ function formatHourIST(iso) {
 
 /**
  * Assess 5 weather risk indicators for a given crop, growth stage, and weather forecast payload.
- * Returns transparent, explainable indicators with exact trigger values and reference disclaimers.
+ * Throws RiskValidationError when temperature data is missing or invalid (never classifies missing data as safe).
  */
 function assessCropRisks(weatherData, cropId = 'wheat', stageId = 'vegetative') {
+  if (!weatherData || typeof weatherData !== 'object') {
+    throw new RiskValidationError('Missing weather forecast data; cannot assess crop risk');
+  }
   const crop = CROPS[cropId] || CROPS.wheat;
   const stage = GROWTH_STAGES[stageId] || GROWTH_STAGES.vegetative;
   const sens = crop.stageSensitivity[stage.id] || crop.stageSensitivity.vegetative;
   const th = crop.thresholds;
 
-  const hourly = weatherData?.hourly || {};
-  const daily = weatherData?.daily || {};
+  const hourly = weatherData.hourly && typeof weatherData.hourly === 'object' ? weatherData.hourly : {};
+  const daily = weatherData.daily && typeof weatherData.daily === 'object' ? weatherData.daily : {};
 
   const temps = Array.isArray(hourly.temperature_2m) ? hourly.temperature_2m : [];
   const times = Array.isArray(hourly.time) ? hourly.time : [];
@@ -103,10 +134,23 @@ function assessCropRisks(weatherData, cropId = 'wheat', stageId = 'vegetative') 
   const gusts24 = gusts.slice(0, 24);
   const precip24 = precipHourly.slice(0, 24);
 
+  const validHourlyTemps = (temps24.length ? temps24 : temps).filter((v) => typeof v === 'number' && Number.isFinite(v));
+  const validDailyMin = dailyMinTemps.filter((v) => typeof v === 'number' && Number.isFinite(v));
+  const validDailyMax = dailyMaxTemps.slice(0, 3).filter((v) => typeof v === 'number' && Number.isFinite(v));
+
+  if (!validHourlyTemps.length && !validDailyMin.length && !validDailyMax.length) {
+    throw new RiskValidationError('Missing or invalid weather temperature data; cannot assess crop risk');
+  }
+
   // 1. FROST RISK
-  const minHourlyTemp = safeMin(temps24.length ? temps24 : temps, safeMin(dailyMinTemps, 15));
-  const minDailyTemp = safeMin(dailyMinTemps, minHourlyTemp);
-  const effectiveMinTemp = Math.min(minHourlyTemp, minDailyTemp);
+  const minHourlyTemp = validHourlyTemps.length
+    ? Math.min(...validHourlyTemps)
+    : (validDailyMin.length ? Math.min(...validDailyMin) : Math.min(...validDailyMax));
+  const minDailyTemp = validDailyMin.length ? Math.min(...validDailyMin) : minHourlyTemp;
+  const effectiveMinTemp = round1(Math.min(minHourlyTemp, minDailyTemp));
+  if (effectiveMinTemp < -90 || effectiveMinTemp > 70) {
+    throw new RiskValidationError('Weather minimum temperature is outside physically valid range (-90..70 °C)');
+  }
   const minTempIdx = temps.indexOf(minHourlyTemp);
   const minTempTime = minTempIdx >= 0 ? formatHourIST(times[minTempIdx]) : (dailyTimes[0] || 'upcoming night');
 
@@ -117,9 +161,14 @@ function assessCropRisks(weatherData, cropId = 'wheat', stageId = 'vegetative') 
   const frostLevel = elevateLevel(baseFrost, sens.frost);
 
   // 2. HEAT STRESS RISK
-  const maxHourlyTemp = safeMax(temps24.length ? temps24 : temps, safeMax(dailyMaxTemps, 25));
-  const maxDailyTemp = safeMax(dailyMaxTemps.slice(0, 3), maxHourlyTemp);
-  const effectiveMaxTemp = Math.max(maxHourlyTemp, maxDailyTemp);
+  const maxHourlyTemp = validHourlyTemps.length
+    ? Math.max(...validHourlyTemps)
+    : (validDailyMax.length ? Math.max(...validDailyMax) : Math.max(...validDailyMin));
+  const maxDailyTemp = validDailyMax.length ? Math.max(...validDailyMax) : maxHourlyTemp;
+  const effectiveMaxTemp = round1(Math.max(maxHourlyTemp, maxDailyTemp));
+  if (effectiveMaxTemp < -90 || effectiveMaxTemp > 70) {
+    throw new RiskValidationError('Weather maximum temperature is outside physically valid range (-90..70 °C)');
+  }
   const maxTempIdx = temps.indexOf(maxHourlyTemp);
   const maxTempTime = maxTempIdx >= 0 ? formatHourIST(times[maxTempIdx]) : (dailyTimes[0] || 'afternoon');
 
@@ -130,8 +179,8 @@ function assessCropRisks(weatherData, cropId = 'wheat', stageId = 'vegetative') 
   const heatLevel = elevateLevel(baseHeat, sens.heatStress);
 
   // 3. HEAVY RAINFALL RISK
-  const rain24h = Math.max(safeSum(precip24), safeMax(dailyRainSum.slice(0, 2), 0));
-  const peakHourlyRain = safeMax(precip24, 0);
+  const rain24h = round1(Math.max(safeSum(precip24), safeMax(dailyRainSum.slice(0, 2), 0)));
+  const peakHourlyRain = round1(safeMax(precip24, 0));
   const maxRainDayVal = safeMax(dailyRainSum, rain24h);
   const maxRainDayIdx = dailyRainSum.indexOf(maxRainDayVal);
   const rainPeakLabel = maxRainDayIdx >= 0 && dailyTimes[maxRainDayIdx] ? dailyTimes[maxRainDayIdx] : 'next 24–48h';
@@ -143,9 +192,9 @@ function assessCropRisks(weatherData, cropId = 'wheat', stageId = 'vegetative') 
   const rainLevel = elevateLevel(baseRain, sens.heavyRainfall);
 
   // 4. STRONG WINDS RISK
-  const maxWind = Math.max(safeMax(winds24, 0), safeMax(dailyWindMax.slice(0, 2), 0));
-  const maxGust = safeMax(gusts24, maxWind);
-  const effectiveWind = Math.max(maxWind, maxGust * 0.85);
+  const maxWind = round1(Math.max(safeMax(winds24, 0), safeMax(dailyWindMax.slice(0, 2), 0)));
+  const maxGust = round1(safeMax(gusts24, maxWind));
+  const effectiveWind = round1(Math.max(maxWind, maxGust * 0.85));
   const windIdx = winds.indexOf(safeMax(winds24, 0));
   const windTime = windIdx >= 0 ? formatHourIST(times[windIdx]) : 'forecast window';
 
@@ -156,8 +205,9 @@ function assessCropRisks(weatherData, cropId = 'wheat', stageId = 'vegetative') 
   const windLevel = elevateLevel(baseWind, sens.strongWinds);
 
   // 5. POTENTIAL WATER STRESS RISK
-  const total7DayRain = safeSum(dailyRainSum.length ? dailyRainSum : precipHourly);
-  const avgHumidity = safeAvg(humidity.slice(0, 24), 55);
+  const total7DayRain = round1(safeSum(dailyRainSum.length ? dailyRainSum : precipHourly));
+  const avgHumidityRaw = safeAvg(humidity.slice(0, 24), null);
+  const avgHumidity = avgHumidityRaw !== null ? Math.round(avgHumidityRaw) : null;
   const avgSoilMoisture = safeAvg(soilMoisture.slice(0, 24), null);
   const dryDaysCount = dailyRainSum.length
     ? dailyRainSum.filter((r) => (r ?? 0) < 1).length
@@ -167,16 +217,16 @@ function assessCropRisks(weatherData, cropId = 'wheat', stageId = 'vegetative') 
   const lowSoil = avgSoilMoisture !== null && avgSoilMoisture < 0.14;
   const veryLowSoil = avgSoilMoisture !== null && avgSoilMoisture < 0.09;
   if (
-    (total7DayRain < 2 && effectiveMaxTemp >= th.waterStressTemp + 4 && avgHumidity < 38) ||
+    (avgHumidity !== null && total7DayRain < 2 && effectiveMaxTemp >= th.waterStressTemp + 4 && avgHumidity < 38) ||
     (veryLowSoil && total7DayRain < 2 && effectiveMaxTemp >= th.waterStressTemp)
   ) {
     baseWater = 'critical';
   } else if (
-    (total7DayRain < 3 && effectiveMaxTemp >= th.waterStressTemp + 1 && avgHumidity < 48) ||
+    (avgHumidity !== null && total7DayRain < 3 && effectiveMaxTemp >= th.waterStressTemp + 1 && avgHumidity < 48) ||
     (lowSoil && total7DayRain < 3)
   ) {
     baseWater = 'high';
-  } else if (dryDaysCount >= 5 && effectiveMaxTemp >= th.waterStressTemp - 2 && avgHumidity < 60) {
+  } else if (avgHumidity !== null && dryDaysCount >= 5 && effectiveMaxTemp >= th.waterStressTemp - 2 && avgHumidity < 60) {
     baseWater = 'moderate';
   }
   const waterLevel = elevateLevel(baseWater, sens.waterStress);
@@ -363,16 +413,22 @@ function compareCropRisks(weatherData, cropIds = Object.keys(CROPS), stageId = '
 /**
  * Build synthetic weather payload for the hypothetical Weather Risk Simulator.
  */
-function simulateWeatherAssessment({
-  minTemp = 12,
-  maxTemp = 26,
-  rain24h = 0,
-  windKmh = 12,
-  humidity = 55,
-  dryDays = 3,
-  cropId = 'wheat',
-  stageId = 'vegetative',
-}) {
+function simulateWeatherAssessment(params) {
+  if (!params || typeof params !== 'object') {
+    throw new RiskValidationError('Simulation parameters must be an object');
+  }
+  const minTemp = requireFiniteInRange(params, 'minTemp', -60, 65);
+  const maxTemp = requireFiniteInRange(params, 'maxTemp', -60, 65);
+  if (minTemp > maxTemp) {
+    throw new RiskValidationError('minTemp cannot be greater than maxTemp');
+  }
+  const rain24h = requireFiniteInRange(params, 'rain24h', 0, 2000);
+  const windKmh = requireFiniteInRange(params, 'windKmh', 0, 400);
+  const humidity = requireFiniteInRange(params, 'humidity', 0, 100, 55);
+  const dryDays = requireFiniteInRange(params, 'dryDays', 0, 365, 3);
+  const cropId = params.cropId || 'wheat';
+  const stageId = params.stageId || 'vegetative';
+
   const now = new Date();
   const istBaseDate = new Date(now.getTime() + 5.5 * 3600_000).toISOString().slice(0, 10);
   const times = Array.from({ length: 24 }, (_, i) => `${istBaseDate}T${String(i).padStart(2, '0')}:00`);
@@ -418,7 +474,7 @@ function simulateWeatherAssessment({
 
   return {
     hypothetical: true,
-    inputs: { minTemp, maxTemp, rain24h, windKmh, humidity, dryDays: clampedDry },
+    inputs: { minTemp, maxTemp, rain24h, windKmh, humidity, dryDays },
     assessment: assessCropRisks(syntheticWeather, cropId, stageId),
   };
 }
@@ -427,6 +483,7 @@ module.exports = {
   CROPS,
   GROWTH_STAGES,
   LEVEL_META,
+  RiskValidationError,
   assessCropRisks,
   compareCropRisks,
   simulateWeatherAssessment,

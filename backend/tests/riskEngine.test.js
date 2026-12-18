@@ -112,4 +112,62 @@ describe('Smart Crop Risk Engine', () => {
       assert.match(heatTrigger, /14:00 IST/, `${tc} max temp should occur at 14:00 IST`);
     }
   });
+
+  it('passes boundary value tests TC13-TC19 and floating-point precision alignment', () => {
+    const { RiskValidationError } = require('../risk-engine');
+    const boundaryCases = [
+      ['TC13', 3.1, 'low'],
+      ['TC14', 3.0, 'moderate'],
+      ['TC15', 1.6, 'moderate'],
+      ['TC16', 1.5, 'high'],
+      ['TC17', 0.1, 'high'],
+      ['TC18', 0.0, 'critical'],
+      ['TC19', -5.0, 'critical'],
+      ['FP_3', 3.0000000000000004, 'moderate'],
+      ['FP_1.5', 1.5000000000000002, 'high'],
+      ['FP_0', 1e-16, 'critical'],
+    ];
+
+    for (const [label, temp, expected] of boundaryCases) {
+      const sim = simulateWeatherAssessment({
+        minTemp: temp,
+        maxTemp: 22,
+        rain24h: 0,
+        windKmh: 10,
+        humidity: 65,
+        dryDays: 0,
+        cropId: 'wheat',
+        stageId: 'vegetative',
+      }).assessment;
+      const frost = sim.indicators.find((i) => i.id === 'frost');
+      assert.equal(frost.level, expected, `${label} simulator frost mismatch`);
+
+      const direct = assessCropRisks(
+        { hourly: { time: ['2026-12-19T05:00'], temperature_2m: [temp] }, daily: {} },
+        'wheat',
+        'vegetative',
+      ).indicators.find((i) => i.id === 'frost');
+      assert.equal(direct.level, expected, `${label} direct frost mismatch`);
+    }
+
+    // Never classify missing weather data as safe
+    for (const badWeather of [null, undefined, {}, { hourly: {} }, { hourly: { temperature_2m: [] } }, { hourly: { temperature_2m: [null, NaN] } }]) {
+      assert.throws(() => assessCropRisks(badWeather, 'wheat', 'vegetative'), RiskValidationError);
+    }
+
+    // Reject invalid / adversarial simulator inputs
+    const invalidInputs = [
+      { minTemp: 30, maxTemp: 15, rain24h: 0, windKmh: 10, humidity: 65 },
+      { minTemp: 12, maxTemp: 24, rain24h: -10, windKmh: 10, humidity: 65 },
+      { minTemp: 12, maxTemp: 24, rain24h: 0, windKmh: 10, humidity: 150 },
+      { minTemp: 12, maxTemp: 24, rain24h: 0, windKmh: -20, humidity: 65 },
+      { minTemp: null, maxTemp: 24, rain24h: 0, windKmh: 10, humidity: 65 },
+      { minTemp: undefined, maxTemp: 24, rain24h: 0, windKmh: 10, humidity: 65 },
+      { minTemp: NaN, maxTemp: 24, rain24h: 0, windKmh: 10, humidity: 65 },
+      { minTemp: -1e12, maxTemp: 1e12, rain24h: 1e12, windKmh: 1e12, humidity: 50 },
+    ];
+    for (const args of invalidInputs) {
+      assert.throws(() => simulateWeatherAssessment(args), RiskValidationError);
+    }
+  });
 });

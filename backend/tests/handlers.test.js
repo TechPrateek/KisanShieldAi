@@ -125,6 +125,21 @@ describe('Lambda Handlers & Validation', () => {
     assert.equal(aBody.mode, 'rule-based-fallback');
     assert.equal(aBody.language, 'hi');
     assert.ok(aBody.expertQuestions.length > 0);
+
+    // Reject invalid simulator and missing weather payloads with HTTP 400
+    const badSim = await riskFn.handler({
+      httpMethod: 'POST',
+      path: '/api/risk/simulate',
+      body: JSON.stringify({ minTemp: 'abc', rain24h: -50, humidity: 200 }),
+    });
+    assert.equal(badSim.statusCode, 400);
+
+    const missingWeather = await riskFn.handler({
+      httpMethod: 'POST',
+      path: '/api/risk/assess',
+      body: JSON.stringify({ cropId: 'wheat', growthStage: 'vegetative', weatherData: { hourly: { temperature_2m: [] } } }),
+    });
+    assert.equal(missingWeather.statusCode, 400);
   });
 
   it('isolates farm CRUD records per userId and enforces SNS consent', async () => {
