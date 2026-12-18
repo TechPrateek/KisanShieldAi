@@ -1,0 +1,366 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  KisanShield - AI-Powered Crop Protection & Weather Intelligence Platform.
+  Low-cost serverless architecture with optional paid services disabled by default.
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, prod]
+  CorsAllowOrigin:
+    Type: String
+    Default: '*'
+    Description: Restrict to your AWS Amplify domain in production.
+  EnableBedrock:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Keep false to use deterministic rule-based fallback without Bedrock charges.
+  BedrockModelId:
+    Type: String
+    Default: apac.amazon.nova-lite-v1:0
+    Description: Supported Amazon Bedrock model ID in your configured region.
+  EnableDynamoDB:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+  EnableSNS:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Keep false to disable SNS email/SMS publishing by default.
+  EnableScheduledChecks:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Keep false to disable EventBridge scheduled weather checks by default.
+  EnableCognito:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+
+Conditions:
+  UseSNS: !Equals [!Ref EnableSNS, 'true']
+  UseScheduledChecks: !Equals [!Ref EnableScheduledChecks, 'true']
+  UseCognito: !Equals [!Ref EnableCognito, 'true']
+  UseBedrock: !Equals [!Ref EnableBedrock, 'true']
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures:
+      - arm64
+    MemorySize: 256
+    Timeout: 15
+    CodeUri: ../backend/
+    Environment:
+      Variables:
+        CORS_ALLOW_ORIGIN: !Ref CorsAllowOrigin
+        ENABLE_BEDROCK: !Ref EnableBedrock
+        BEDROCK_MODEL_ID: !Ref BedrockModelId
+        ENABLE_DYNAMODB: !Ref EnableDynamoDB
+        FARMS_TABLE_NAME: !Ref FarmsTable
+        ALERTS_TABLE_NAME: !Ref AlertsTable
+        ENABLE_SNS: !Ref EnableSNS
+        SNS_TOPIC_ARN: !If [UseSNS, !Ref WeatherAlertsTopic, '']
+
+Resources:
+  # ------------------------------------------------------------------
+  # API Gateway (HTTP / REST with throttling and CORS)
+  # ------------------------------------------------------------------
+  KisanShieldApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: !Sub kisanshield-api-${Stage}
+      StageName: !Ref Stage
+      Cors:
+        AllowMethods: "'GET,POST,PUT,DELETE,OPTIONS'"
+        AllowHeaders: "'Content-Type,Authorization,X-User-Id'"
+        AllowOrigin: !Sub "'${CorsAllowOrigin}'"
+      MethodSettings:
+        - ResourcePath: '/*'
+          HttpMethod: '*'
+          ThrottlingBurstLimit: 25
+          ThrottlingRateLimit: 10
+          MetricsEnabled: true
+
+  # ------------------------------------------------------------------
+  # DynamoDB Tables (On-Demand Pay-Per-Request for low idle cost)
+  # ------------------------------------------------------------------
+  FarmsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub KisanShieldFarms-${Stage}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: farmId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: farmId
+          KeyType: RANGE
+      SSESpecification:
+        SSEEnabled: true
+
+  AlertsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub KisanShieldAlerts-${Stage}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: alertId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: alertId
+          KeyType: RANGE
+      SSESpecification:
+        SSEEnabled: true
+
+  # ------------------------------------------------------------------
+  # Optional SNS Topic & EventBridge Schedule (Disabled by default)
+  # ------------------------------------------------------------------
+  WeatherAlertsTopic:
+    Type: AWS::SNS::Topic
+    Condition: UseSNS
+    Properties:
+      TopicName: !Sub kisanshield-weather-alerts-${Stage}
+      DisplayName: KisanShield Crop Weather Alerts
+
+  # ------------------------------------------------------------------
+  # Optional Amazon Cognito User Pool (Disabled by default)
+  # ------------------------------------------------------------------
+  FarmerUserPool:
+    Type: AWS::Cognito::UserPool
+    Condition: UseCognito
+    Properties:
+      UserPoolName: !Sub kisanshield-farmers-${Stage}
+      AutoVerifiedAttributes: [email]
+      UsernameAttributes: [email]
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireNumbers: true
+
+  FarmerUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Condition: UseCognito
+    Properties:
+      ClientName: !Sub kisanshield-web-${Stage}
+      UserPoolId: !Ref FarmerUserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+
+  # ------------------------------------------------------------------
+  # Lambda Functions (Least-privilege IAM policies)
+  # ------------------------------------------------------------------
+  WeatherFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: functions/weather.handler
+      Events:
+        GetWeather:
+          Type: Api
+          Properties:
+            RestApiId: !Ref KisanShieldApi
+            Path: /api/weather
+            Method: get
+        GetGeocode:
+          Type: Api
+          Properties:
+            RestApiId: !Ref KisanShieldApi
+            Path: /api/geocode
+            Method: get
+
+  WeatherLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${WeatherFunction}
+      RetentionInDays: 14
+
+  RiskFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: functions/risk.handler
+      Events:
+        AssessRisk:
+          Type: Api
+          Properties:
+            RestApiId: !Ref KisanShieldApi
+            Path: /api/risk/assess
+            Method: post
+        CompareRisk:
+          Type: Api
+          Properties:
+            RestApiId: !Ref KisanShieldApi
+            Path: /api/risk/compare
+            Method: post
+        SimulateRisk:
+          Type: Api
+          Properties:
+            RestApiId: !Ref KisanShieldApi
+            Path: /api/risk/simulate
+            Method: post
+
+  RiskLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${RiskFunction}
+      RetentionInDays: 14
+
+  AssistantFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: functions/assistant.handler
+      Timeout: 25
+      Policies:
+        - !If
+          - UseBedrock
+          - Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                Resource:
+                  - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/*
+                  - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*
+          - !Ref AWS::NoValue
+      Events:
+        AskAssistant:
+          Type: Api
+          Properties:
+            RestApiId: !Ref KisanShieldApi
+            Path: /api/assistant
+            Method: post
+
+  AssistantLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AssistantFunction}
+      RetentionInDays: 14
+
+  FarmsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: functions/farms.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FarmsTable
+      Events:
+        ListFarms:
+          Type: Api
+          Properties:
+            RestApiId: !Ref KisanShieldApi
+            Path: /api/farms
+            Method: get
+        CreateFarm:
+          Type: Api
+          Properties:
+            RestApiId: !Ref KisanShieldApi
+            Path: /api/farms
+            Method: post
+        UpdateFarm:
+          Type: Api
+          Properties:
+            RestApiId: !Ref KisanShieldApi
+            Path: /api/farms/{id}
+            Method: put
+        DeleteFarm:
+          Type: Api
+          Properties:
+            RestApiId: !Ref KisanShieldApi
+            Path: /api/farms/{id}
+            Method: delete
+
+  FarmsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${FarmsFunction}
+      RetentionInDays: 14
+
+  AlertsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: functions/alerts.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AlertsTable
+        - !If
+          - UseSNS
+          - Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - sns:Subscribe
+                Resource: !Ref WeatherAlertsTopic
+          - !Ref AWS::NoValue
+      Events:
+        GetAlerts:
+          Type: Api
+          Properties:
+            RestApiId: !Ref KisanShieldApi
+            Path: /api/alerts
+            Method: get
+        SavePrefs:
+          Type: Api
+          Properties:
+            RestApiId: !Ref KisanShieldApi
+            Path: /api/alerts/preferences
+            Method: post
+        SubscribeSns:
+          Type: Api
+          Properties:
+            RestApiId: !Ref KisanShieldApi
+            Path: /api/alerts/subscribe
+            Method: post
+
+  AlertsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AlertsFunction}
+      RetentionInDays: 14
+
+  ScheduledWeatherCheckFunction:
+    Type: AWS::Serverless::Function
+    Condition: UseScheduledChecks
+    Properties:
+      Handler: functions/scheduledCheck.handler
+      Policies:
+        - !If
+          - UseSNS
+          - SNSPublishMessagePolicy:
+              TopicName: !GetAtt WeatherAlertsTopic.TopicName
+          - !Ref AWS::NoValue
+      Events:
+        DailyMorningCheck:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(30 0 * * ? *) # 06:00 AM IST
+            ScheduleExpressionTimezone: UTC
+            Description: Optional daily morning weather risk check for KisanShield
+
+Outputs:
+  ApiInvokeUrl:
+    Description: API Gateway endpoint URL for VITE_API_BASE_URL
+    Value: !Sub https://${KisanShieldApi}.execute-api.${AWS::Region}.amazonaws.com/${Stage}
+  FarmsTableName:
+    Value: !Ref FarmsTable
+  AlertsTableName:
+    Value: !Ref AlertsTable
+  CognitoUserPoolId:
+    Condition: UseCognito
+    Value: !Ref FarmerUserPool
+  CognitoClientId:
+    Condition: UseCognito
+    Value: !Ref FarmerUserPoolClient

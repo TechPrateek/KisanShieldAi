@@ -1,0 +1,780 @@
+import type {
+  CropId,
+  CropRiskAssessment,
+  GrowthStageId,
+  Language,
+  RiskIndicator,
+  RiskLevel,
+  WeatherForecast,
+  AssistantResponse,
+} from '../types';
+
+export interface CropProfile {
+  id: CropId;
+  nameEn: string;
+  nameHi: string;
+  seasonEn: string;
+  seasonHi: string;
+  thresholds: {
+    frost: { moderate: number; high: number; critical: number };
+    heatStress: { moderate: number; high: number; critical: number };
+    heavyRainfall24h: { moderate: number; high: number; critical: number };
+    strongWindKmh: { moderate: number; high: number; critical: number };
+    waterStressTemp: number;
+  };
+  stageSensitivity: Record<
+    GrowthStageId,
+    { frost: number; heatStress: number; heavyRainfall: number; strongWinds: number; waterStress: number }
+  >;
+  referenceNoteEn: string;
+  referenceNoteHi: string;
+  expertQuestionEn: string;
+  expertQuestionHi: string;
+  offlineTipsEn: string[];
+  offlineTipsHi: string[];
+}
+
+export const GROWTH_STAGES: Record<GrowthStageId, { id: GrowthStageId; labelEn: string; labelHi: string }> = {
+  germination: { id: 'germination', labelEn: 'Germination & Emergence', labelHi: 'अंकुरण और प्रारंभिक अवस्था' },
+  vegetative: { id: 'vegetative', labelEn: 'Vegetative Growth', labelHi: 'वानस्पतिक वृद्धि अवस्था' },
+  flowering: { id: 'flowering', labelEn: 'Flowering / Heading', labelHi: 'फूल आना / बाली निकलना' },
+  grain_filling: { id: 'grain_filling', labelEn: 'Grain / Fruit / Tuber Filling', labelHi: 'दाना / फल / कंद भरने की अवस्था' },
+  maturity: { id: 'maturity', labelEn: 'Maturity & Harvest', labelHi: 'पकने और कटाई की अवस्था' },
+};
+
+export const CROPS: Record<CropId, CropProfile> = {
+  wheat: {
+    id: 'wheat',
+    nameEn: 'Wheat',
+    nameHi: 'गेहूँ',
+    seasonEn: 'Rabi',
+    seasonHi: 'रबी',
+    thresholds: {
+      frost: { moderate: 3.0, high: 1.5, critical: 0.0 },
+      heatStress: { moderate: 31.0, high: 34.0, critical: 37.5 },
+      heavyRainfall24h: { moderate: 20, high: 40, critical: 65 },
+      strongWindKmh: { moderate: 25, high: 38, critical: 50 },
+      waterStressTemp: 30,
+    },
+    stageSensitivity: {
+      germination: { frost: 1.0, heatStress: 0.9, heavyRainfall: 1.1, strongWinds: 0.6, waterStress: 1.2 },
+      vegetative: { frost: 0.85, heatStress: 0.9, heavyRainfall: 0.9, strongWinds: 0.7, waterStress: 1.0 },
+      flowering: { frost: 1.25, heatStress: 1.15, heavyRainfall: 1.15, strongWinds: 1.2, waterStress: 1.2 },
+      grain_filling: { frost: 1.1, heatStress: 1.3, heavyRainfall: 1.1, strongWinds: 1.3, waterStress: 1.15 },
+      maturity: { frost: 0.6, heatStress: 0.7, heavyRainfall: 1.35, strongWinds: 1.25, waterStress: 0.5 },
+    },
+    referenceNoteEn: 'Terminal heat above ~34°C during grain filling and lodging winds during heading/maturity are key wheat weather concerns (IMD/ICAR general guidance).',
+    referenceNoteHi: 'दाना भरते समय ~34°C से अधिक तापमान और बाली निकलने पर तेज़ हवाएँ फसल गिरने का जोखिम बढ़ाती हैं (IMD/ICAR संदर्भ)।',
+    expertQuestionEn: 'Is the wheat currently in heading or milk-dough stage, and should irrigation be adjusted for temperature stress?',
+    expertQuestionHi: 'क्या गेहूँ अभी बाली निकलने या दूधिया अवस्था में है, और तापमान तनाव के लिए सिंचाई कब करनी चाहिए?',
+    offlineTipsEn: [
+      'Avoid heavy irrigation right before gusty winds (>30 km/h) during heading/maturity to reduce lodging.',
+      'Check root-zone moisture at Crown Root Initiation (20–25 days after sowing) and flowering.',
+    ],
+    offlineTipsHi: [
+      'बाली निकलने/पकने के समय तेज़ हवा (>30 किमी/घंटा) से ठीक पहले भारी सिंचाई न करें ताकि फसल गिरे नहीं।',
+      'ताज जड़ निकलने (बुवाई के 20–25 दिन) और फूल आने पर मिट्टी की नमी अवश्य जाँचें।',
+    ],
+  },
+  rice: {
+    id: 'rice',
+    nameEn: 'Rice (Paddy)',
+    nameHi: 'धान (चावल)',
+    seasonEn: 'Kharif / Summer',
+    seasonHi: 'खरीफ / ग्रीष्म',
+    thresholds: {
+      frost: { moderate: 8.0, high: 5.0, critical: 2.0 },
+      heatStress: { moderate: 35.0, high: 38.0, critical: 41.0 },
+      heavyRainfall24h: { moderate: 45, high: 80, critical: 120 },
+      strongWindKmh: { moderate: 28, high: 40, critical: 55 },
+      waterStressTemp: 33,
+    },
+    stageSensitivity: {
+      germination: { frost: 1.2, heatStress: 1.0, heavyRainfall: 1.25, strongWinds: 0.7, waterStress: 1.25 },
+      vegetative: { frost: 1.0, heatStress: 0.9, heavyRainfall: 0.85, strongWinds: 0.8, waterStress: 1.15 },
+      flowering: { frost: 1.3, heatStress: 1.3, heavyRainfall: 1.2, strongWinds: 1.25, waterStress: 1.35 },
+      grain_filling: { frost: 1.1, heatStress: 1.1, heavyRainfall: 1.15, strongWinds: 1.3, waterStress: 1.15 },
+      maturity: { frost: 0.7, heatStress: 0.75, heavyRainfall: 1.4, strongWinds: 1.3, waterStress: 0.5 },
+    },
+    referenceNoteEn: 'Paddy tolerates standing water in vegetative stages but is sensitive to heavy rain/wind during flowering and harvest, and heat >35°C at anthesis (FAO/ICAR).',
+    referenceNoteHi: 'धान वानस्पतिक अवस्था में पानी सहन कर लेता है, लेकिन फूल और कटाई के समय भारी बारिश/तेज़ हवा व 35°C+ गर्मी से संवेदनशील होता है।',
+    expertQuestionEn: 'How should field water depth be managed given the upcoming rain or dry forecast at this paddy stage?',
+    expertQuestionHi: 'धान की इस अवस्था और आगामी बारिश/सूखे के पूर्वानुमान में खेत में पानी का स्तर कितना रखना चाहिए?',
+    offlineTipsEn: [
+      'Drain excess water 10–14 days before harvest so grain ripening and harvesting remain safe.',
+      'Maintain bund heights before heavy monsoon showers to prevent nutrient runoff.',
+    ],
+    offlineTipsHi: [
+      'कटाई से 10–14 दिन पहले अतिरिक्त पानी निकाल दें ताकि दाने समान रूप से पकें।',
+      'तेज़ बारिश से पहले मेड़ों को मजबूत करें और अतिरिक्त जल निकासी मार्ग खुला रखें।',
+    ],
+  },
+  potato: {
+    id: 'potato',
+    nameEn: 'Potato',
+    nameHi: 'आलू',
+    seasonEn: 'Rabi',
+    seasonHi: 'रबी',
+    thresholds: {
+      frost: { moderate: 4.0, high: 2.0, critical: 0.0 },
+      heatStress: { moderate: 29.0, high: 32.0, critical: 35.0 },
+      heavyRainfall24h: { moderate: 20, high: 35, critical: 55 },
+      strongWindKmh: { moderate: 30, high: 42, critical: 55 },
+      waterStressTemp: 28,
+    },
+    stageSensitivity: {
+      germination: { frost: 1.1, heatStress: 1.0, heavyRainfall: 1.2, strongWinds: 0.6, waterStress: 1.1 },
+      vegetative: { frost: 1.25, heatStress: 1.0, heavyRainfall: 1.15, strongWinds: 0.8, waterStress: 1.15 },
+      flowering: { frost: 1.35, heatStress: 1.15, heavyRainfall: 1.2, strongWinds: 0.9, waterStress: 1.25 },
+      grain_filling: { frost: 1.25, heatStress: 1.25, heavyRainfall: 1.3, strongWinds: 0.85, waterStress: 1.2 },
+      maturity: { frost: 0.9, heatStress: 0.9, heavyRainfall: 1.35, strongWinds: 0.7, waterStress: 0.6 },
+    },
+    referenceNoteEn: 'Potato foliage is highly frost-sensitive near 0–3°C; waterlogging in ridges increases tuber rot risk (CPRI/ICAR illustrative guidance).',
+    referenceNoteHi: 'आलू की पत्तियाँ 0–3°C के पास पाले के प्रति अत्यधिक संवेदनशील होती हैं; मेड़ों में जलभराव से कंद सड़न का जोखिम बढ़ता है।',
+    expertQuestionEn: 'Would light evening irrigation or ridge drainage help protect my potato crop under these forecast conditions?',
+    expertQuestionHi: 'क्या इस पूर्वानुमान में हल्की शाम की सिंचाई या मेड़ों से जल निकासी आलू की फसल को बचाने में मदद करेगी?',
+    offlineTipsEn: [
+      'Light irrigation in the evening on frost-watch nights can help buffer soil heat around potato ridges.',
+      'Never leave standing water in furrows after rain; clear drainage outlets immediately.',
+    ],
+    offlineTipsHi: [
+      'पाले की आशंका वाली रात में शाम को हल्की सिंचाई मिट्टी के तापमान को संतुलित रखने में मदद कर सकती है।',
+      'बारिश के बाद नालियों में पानी खड़ा न रहने दें; तुरंत जल निकासी करें।',
+    ],
+  },
+  mustard: {
+    id: 'mustard',
+    nameEn: 'Mustard',
+    nameHi: 'सरसों',
+    seasonEn: 'Rabi',
+    seasonHi: 'रबी',
+    thresholds: {
+      frost: { moderate: 3.5, high: 1.5, critical: 0.0 },
+      heatStress: { moderate: 30.0, high: 33.5, critical: 36.5 },
+      heavyRainfall24h: { moderate: 20, high: 38, critical: 60 },
+      strongWindKmh: { moderate: 26, high: 38, critical: 52 },
+      waterStressTemp: 29,
+    },
+    stageSensitivity: {
+      germination: { frost: 1.0, heatStress: 1.0, heavyRainfall: 1.15, strongWinds: 0.6, waterStress: 1.15 },
+      vegetative: { frost: 1.0, heatStress: 0.9, heavyRainfall: 0.95, strongWinds: 0.75, waterStress: 1.0 },
+      flowering: { frost: 1.35, heatStress: 1.2, heavyRainfall: 1.25, strongWinds: 1.15, waterStress: 1.15 },
+      grain_filling: { frost: 1.3, heatStress: 1.25, heavyRainfall: 1.2, strongWinds: 1.25, waterStress: 1.1 },
+      maturity: { frost: 0.7, heatStress: 0.8, heavyRainfall: 1.35, strongWinds: 1.3, waterStress: 0.5 },
+    },
+    referenceNoteEn: 'Mustard flowering and pod-formation stages are notably vulnerable to frost (0–3°C) and sudden warm spells (DRMR/ICAR general thresholds).',
+    referenceNoteHi: 'फूल आने और फली बनने की अवस्था में सरसों पाले (0–3°C) और अचानक बढ़ती गर्मी के प्रति संवेदनशील होती है।',
+    expertQuestionEn: 'My mustard is in this growth stage—what preventive steps are recommended for frost or pod shattering?',
+    expertQuestionHi: 'मेरी सरसों इस अवस्था में है—पाले या फलियों के चटकने से बचाव के लिए क्या कदम उठाएँ?',
+    offlineTipsEn: [
+      'Harvest when ~75–80% of siliquae (pods) turn yellow to avoid shattering during gusty winds.',
+      'During cold waves at flowering, inspect pod set and consult your local KVK.',
+    ],
+    offlineTipsHi: [
+      'तेज़ हवाओं में फली चटकने से बचाने के लिए ~75–80% फलियां पीली पड़ने पर कटाई करें।',
+      'फूल आते समय शीतलहर होने पर फलियों की स्थिति जांचें और KVK से सलाह लें।',
+    ],
+  },
+  sugarcane: {
+    id: 'sugarcane',
+    nameEn: 'Sugarcane',
+    nameHi: 'गन्ना',
+    seasonEn: 'Annual / Perennial',
+    seasonHi: 'वार्षिक फसल',
+    thresholds: {
+      frost: { moderate: 4.5, high: 2.0, critical: 0.0 },
+      heatStress: { moderate: 38.0, high: 41.0, critical: 44.0 },
+      heavyRainfall24h: { moderate: 40, high: 75, critical: 110 },
+      strongWindKmh: { moderate: 25, high: 36, critical: 48 },
+      waterStressTemp: 35,
+    },
+    stageSensitivity: {
+      germination: { frost: 1.2, heatStress: 1.05, heavyRainfall: 1.1, strongWinds: 0.5, waterStress: 1.25 },
+      vegetative: { frost: 1.1, heatStress: 1.0, heavyRainfall: 0.85, strongWinds: 0.9, waterStress: 1.2 },
+      flowering: { frost: 1.1, heatStress: 0.95, heavyRainfall: 0.95, strongWinds: 1.3, waterStress: 1.05 },
+      grain_filling: { frost: 1.15, heatStress: 0.9, heavyRainfall: 1.0, strongWinds: 1.35, waterStress: 1.0 },
+      maturity: { frost: 1.1, heatStress: 0.85, heavyRainfall: 1.15, strongWinds: 1.35, waterStress: 0.7 },
+    },
+    referenceNoteEn: 'Tall sugarcane canes face lodging risk from strong winds (>35 km/h) and frost injury to buds in North Indian winters (IISR/ICAR).',
+    referenceNoteHi: 'लंबी गन्ने की फसल में तेज़ हवाओं (>35 km/h) से गिरने और उत्तर भारत की सर्दी में पाले से कल्लों को नुकसान का जोखिम रहता है।',
+    expertQuestionEn: 'Should propping/tying canes or trash mulching be prioritized ahead of forecasted winds or cold nights?',
+    expertQuestionHi: 'तेज़ हवा या ठंडी रातों से पहले गन्ने को बाँधने (प्रॉपिंग) या सूखी पत्तियों की मल्चिंग करनी चाहिए क्या?',
+    offlineTipsEn: [
+      'Trash mulching between rows conserves soil moisture during dry hot months.',
+      'Tie/prop tall canes before seasonal storm winds to prevent stalk lodging.',
+    ],
+    offlineTipsHi: [
+      'गर्मी व सूखे महीनों में कतारों के बीच गन्ने की सूखी पत्तियों की मल्चिंग नमी बचाती है।',
+      'तेज़ हवा के मौसम से पहले लंबे गन्ने की बंधाई (प्रॉपिंग) करने से फसल गिरती नहीं।',
+    ],
+  },
+  tomato: {
+    id: 'tomato',
+    nameEn: 'Tomato',
+    nameHi: 'टमाटर',
+    seasonEn: 'Rabi / Kharif / Zaid',
+    seasonHi: 'रबी / खरीफ / जायद',
+    thresholds: {
+      frost: { moderate: 5.0, high: 2.5, critical: 0.5 },
+      heatStress: { moderate: 32.0, high: 35.0, critical: 38.0 },
+      heavyRainfall24h: { moderate: 18, high: 32, critical: 50 },
+      strongWindKmh: { moderate: 24, high: 35, critical: 48 },
+      waterStressTemp: 30,
+    },
+    stageSensitivity: {
+      germination: { frost: 1.3, heatStress: 1.1, heavyRainfall: 1.3, strongWinds: 0.9, waterStress: 1.2 },
+      vegetative: { frost: 1.25, heatStress: 1.0, heavyRainfall: 1.15, strongWinds: 1.0, waterStress: 1.15 },
+      flowering: { frost: 1.35, heatStress: 1.35, heavyRainfall: 1.25, strongWinds: 1.15, waterStress: 1.25 },
+      grain_filling: { frost: 1.3, heatStress: 1.25, heavyRainfall: 1.3, strongWinds: 1.2, waterStress: 1.2 },
+      maturity: { frost: 1.15, heatStress: 1.1, heavyRainfall: 1.35, strongWinds: 1.1, waterStress: 0.85 },
+    },
+    referenceNoteEn: 'Tomato blossom drop increases above ~32–35°C, and tender shoots are damaged near 0–2°C; heavy rain raises fruit cracking and blight risk (IIHR/FAO).',
+    referenceNoteHi: 'टमाटर में ~32–35°C से ऊपर फूल झड़ने लगते हैं और 0–2°C के पास पाले से नुकसान होता है; भारी बारिश से फल फटने का जोखिम बढ़ता है।',
+    expertQuestionEn: 'How can I protect tomato flowers and staked plants from temperature extremes or heavy rain?',
+    expertQuestionHi: 'तापमान में उतार-चढ़ाव या भारी बारिश से टमाटर के फूलों और सहारा दिए पौधों को कैसे बचाएँ?',
+    offlineTipsEn: [
+      'Stake plants securely and keep lower foliage clear of wet soil splash during rain.',
+      'Maintain even soil moisture to reduce blossom-end rot and fruit cracking.',
+    ],
+    offlineTipsHi: [
+      'पौधों को मजबूत सहारा (स्टेकिंग) दें और बारिश में निचली पत्तियों को गीली मिट्टी के छींटों से बचाएँ।',
+      'फल फटने से रोकने के लिए मिट्टी में समान नमी बनाए रखें।',
+    ],
+  },
+  maize: {
+    id: 'maize',
+    nameEn: 'Maize',
+    nameHi: 'मक्का',
+    seasonEn: 'Kharif / Rabi',
+    seasonHi: 'खरीफ / रबी',
+    thresholds: {
+      frost: { moderate: 4.5, high: 2.0, critical: 0.0 },
+      heatStress: { moderate: 34.0, high: 37.0, critical: 40.0 },
+      heavyRainfall24h: { moderate: 28, high: 50, critical: 80 },
+      strongWindKmh: { moderate: 26, high: 38, critical: 50 },
+      waterStressTemp: 32,
+    },
+    stageSensitivity: {
+      germination: { frost: 1.15, heatStress: 1.0, heavyRainfall: 1.25, strongWinds: 0.6, waterStress: 1.15 },
+      vegetative: { frost: 1.1, heatStress: 0.95, heavyRainfall: 1.05, strongWinds: 0.85, waterStress: 1.1 },
+      flowering: { frost: 1.25, heatStress: 1.35, heavyRainfall: 1.15, strongWinds: 1.25, waterStress: 1.35 },
+      grain_filling: { frost: 1.15, heatStress: 1.2, heavyRainfall: 1.1, strongWinds: 1.3, waterStress: 1.2 },
+      maturity: { frost: 0.75, heatStress: 0.8, heavyRainfall: 1.25, strongWinds: 1.2, waterStress: 0.6 },
+    },
+    referenceNoteEn: 'Maize tasseling/silking is very sensitive to heat (>35°C) and moisture deficit; waterlogging during early growth stunts roots (IIMR/FAO).',
+    referenceNoteHi: 'मक्का में नर मंजरी/रेशे निकलते समय >35°C गर्मी और पानी की कमी से परागण प्रभावित होता है; शुरुआती जलभराव जड़ों को नुकसान पहुँचाता है।',
+    expertQuestionEn: 'With this forecast during maize tasseling/vegetative growth, what drainage or irrigation priority is best?',
+    expertQuestionHi: 'मक्का की इस अवस्था में वर्तमान मौसम को देखते हुए जल निकासी या सिंचाई में क्या प्राथमिकता रखें?',
+    offlineTipsEn: [
+      'Ensure zero waterlogging in knee-high maize; raised-bed drainage protects young roots.',
+      'Prioritize moisture availability around tasseling and silking.',
+    ],
+    offlineTipsHi: [
+      'शुरुआती मक्का में जलभराव बिल्कुल न होने दें; मेड़-नाली प्रणाली जड़ों की रक्षा करती है।',
+      'नर मंजरी और रेशे निकलते समय खेत में पर्याप्त नमी सुनिश्चित करें।',
+    ],
+  },
+  onion: {
+    id: 'onion',
+    nameEn: 'Onion',
+    nameHi: 'प्याज़',
+    seasonEn: 'Rabi / Kharif',
+    seasonHi: 'रबी / खरीफ',
+    thresholds: {
+      frost: { moderate: 3.5, high: 1.5, critical: 0.0 },
+      heatStress: { moderate: 34.0, high: 37.5, critical: 40.5 },
+      heavyRainfall24h: { moderate: 18, high: 32, critical: 50 },
+      strongWindKmh: { moderate: 28, high: 40, critical: 52 },
+      waterStressTemp: 31,
+    },
+    stageSensitivity: {
+      germination: { frost: 1.1, heatStress: 1.05, heavyRainfall: 1.3, strongWinds: 0.7, waterStress: 1.2 },
+      vegetative: { frost: 1.0, heatStress: 0.95, heavyRainfall: 1.15, strongWinds: 0.8, waterStress: 1.15 },
+      flowering: { frost: 1.15, heatStress: 1.15, heavyRainfall: 1.25, strongWinds: 1.1, waterStress: 1.2 },
+      grain_filling: { frost: 1.05, heatStress: 1.2, heavyRainfall: 1.35, strongWinds: 0.9, waterStress: 1.15 },
+      maturity: { frost: 0.8, heatStress: 0.85, heavyRainfall: 1.4, strongWinds: 0.8, waterStress: 0.5 },
+    },
+    referenceNoteEn: 'Onion bulbs are shallow-rooted (requiring steady moisture during bulbing) and vulnerable to heavy rain during bulb maturity and curing (DOGR/ICAR).',
+    referenceNoteHi: 'प्याज़ की जड़ें उथली होती हैं और कंद बनते समय नियमित नमी आवश्यक होती है; कंद पकने पर भारी बारिश से सड़न का जोखिम बढ़ता है।',
+    expertQuestionEn: 'How should I adjust irrigation or drainage before curing/harvest given the rain and humidity forecast?',
+    expertQuestionHi: 'बारिश और नमी के पूर्वानुमान को देखते हुए कंद पकने/सुखाने के समय सिंचाई और निकासी कैसे संभालें?',
+    offlineTipsEn: [
+      'Stop irrigation 10–15 days prior to harvest when tops begin falling over.',
+      'Cure harvested bulbs under dry shade with good airflow away from rain.',
+    ],
+    offlineTipsHi: [
+      'पत्ते गिरने शुरू होने पर कटाई से 10–15 दिन पहले सिंचाई बंद कर दें।',
+      'खुदाई के बाद प्याज़ को बारिश से बचाकर छायादार हवादार स्थान पर सुखाएँ।',
+    ],
+  },
+};
+
+const LEVEL_ORDER: RiskLevel[] = ['low', 'moderate', 'high', 'critical'];
+
+const LEVEL_META: Record<
+  RiskLevel,
+  { level: RiskLevel; score: number; color: 'green' | 'yellow' | 'orange' | 'red'; labelEn: string; labelHi: string }
+> = {
+  low: { level: 'low', score: 1, color: 'green', labelEn: 'Low', labelHi: 'कम' },
+  moderate: { level: 'moderate', score: 2, color: 'yellow', labelEn: 'Moderate', labelHi: 'मध्यम' },
+  high: { level: 'high', score: 3, color: 'orange', labelEn: 'High', labelHi: 'अधिक' },
+  critical: { level: 'critical', score: 4, color: 'red', labelEn: 'Critical', labelHi: 'गंभीर' },
+};
+
+function maxLevel(a: RiskLevel, b: RiskLevel): RiskLevel {
+  return LEVEL_ORDER.indexOf(a) >= LEVEL_ORDER.indexOf(b) ? a : b;
+}
+
+function elevateLevel(level: RiskLevel, factor: number): RiskLevel {
+  const idx = LEVEL_ORDER.indexOf(level);
+  if (idx === 0 && factor >= 1.25) return level;
+  if (factor >= 1.25 && idx > 0 && idx < 3) return LEVEL_ORDER[idx + 1];
+  if (factor <= 0.7 && idx > 1) return LEVEL_ORDER[idx - 1];
+  return level;
+}
+
+function safeMax(arr: (number | null | undefined)[], fallback = 0): number {
+  const nums = arr.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  return nums.length ? Math.max(...nums) : fallback;
+}
+
+function safeMin(arr: (number | null | undefined)[], fallback = 0): number {
+  const nums = arr.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  return nums.length ? Math.min(...nums) : fallback;
+}
+
+function safeSum(arr: (number | null | undefined)[]): number {
+  return arr.reduce<number>((acc, v) => acc + (typeof v === 'number' && Number.isFinite(v) ? v : 0), 0);
+}
+
+function safeAvg(arr: (number | null | undefined)[], fallback: number | null = null): number | null {
+  const nums = arr.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  if (!nums.length) return fallback;
+  return nums.reduce((a, b) => a + b, 0) / nums.length;
+}
+
+function formatHourIST(iso?: string): string {
+  if (!iso || typeof iso !== 'string') return 'upcoming hours';
+  return iso.replace('T', ' ').slice(0, 16) + ' IST';
+}
+
+export function assessCropRisks(
+  weatherData: WeatherForecast,
+  cropId: CropId = 'wheat',
+  stageId: GrowthStageId = 'vegetative',
+): CropRiskAssessment {
+  const crop = CROPS[cropId] || CROPS.wheat;
+  const stage = GROWTH_STAGES[stageId] || GROWTH_STAGES.vegetative;
+  const sens = crop.stageSensitivity[stage.id] || crop.stageSensitivity.vegetative;
+  const th = crop.thresholds;
+
+  const hourly = weatherData.hourly;
+  const daily = weatherData.daily || {};
+
+  const temps = hourly.temperature_2m || [];
+  const times = hourly.time || [];
+  const humidity = hourly.relative_humidity_2m || [];
+  const precipHourly = hourly.precipitation || [];
+  const winds = hourly.wind_speed_10m || [];
+  const gusts = hourly.wind_gusts_10m || [];
+  const soilMoisture = hourly.soil_moisture_0_to_1cm || [];
+
+  const dailyMaxTemps = daily.temperature_2m_max || [];
+  const dailyMinTemps = daily.temperature_2m_min || [];
+  const dailyRainSum = daily.precipitation_sum || [];
+  const dailyWindMax = daily.wind_speed_10m_max || [];
+  const dailyTimes = daily.time || [];
+
+  const temps24 = temps.slice(0, 24);
+  const winds24 = winds.slice(0, 24);
+  const gusts24 = gusts.slice(0, 24);
+  const precip24 = precipHourly.slice(0, 24);
+
+  const minHourlyTemp = safeMin(temps24.length ? temps24 : temps, safeMin(dailyMinTemps, 15));
+  const minDailyTemp = safeMin(dailyMinTemps, minHourlyTemp);
+  const effectiveMinTemp = Math.min(minHourlyTemp, minDailyTemp);
+  const minTempIdx = temps.indexOf(minHourlyTemp);
+  const minTempTime = minTempIdx >= 0 ? formatHourIST(times[minTempIdx]) : dailyTimes[0] || 'upcoming night';
+
+  let baseFrost: RiskLevel = 'low';
+  if (effectiveMinTemp <= th.frost.critical) baseFrost = 'critical';
+  else if (effectiveMinTemp <= th.frost.high) baseFrost = 'high';
+  else if (effectiveMinTemp <= th.frost.moderate) baseFrost = 'moderate';
+  const frostLevel = elevateLevel(baseFrost, sens.frost);
+
+  const maxHourlyTemp = safeMax(temps24.length ? temps24 : temps, safeMax(dailyMaxTemps, 25));
+  const maxDailyTemp = safeMax(dailyMaxTemps.slice(0, 3), maxHourlyTemp);
+  const effectiveMaxTemp = Math.max(maxHourlyTemp, maxDailyTemp);
+  const maxTempIdx = temps.indexOf(maxHourlyTemp);
+  const maxTempTime = maxTempIdx >= 0 ? formatHourIST(times[maxTempIdx]) : dailyTimes[0] || 'afternoon';
+
+  let baseHeat: RiskLevel = 'low';
+  if (effectiveMaxTemp >= th.heatStress.critical) baseHeat = 'critical';
+  else if (effectiveMaxTemp >= th.heatStress.high) baseHeat = 'high';
+  else if (effectiveMaxTemp >= th.heatStress.moderate) baseHeat = 'moderate';
+  const heatLevel = elevateLevel(baseHeat, sens.heatStress);
+
+  const rain24h = Math.max(safeSum(precip24), safeMax(dailyRainSum.slice(0, 2), 0));
+  const peakHourlyRain = safeMax(precip24, 0);
+  const maxRainDayVal = safeMax(dailyRainSum, rain24h);
+  const maxRainDayIdx = dailyRainSum.indexOf(maxRainDayVal);
+  const rainPeakLabel = maxRainDayIdx >= 0 && dailyTimes[maxRainDayIdx] ? dailyTimes[maxRainDayIdx] : 'next 24–48h';
+
+  let baseRain: RiskLevel = 'low';
+  if (rain24h >= th.heavyRainfall24h.critical || peakHourlyRain >= 20) baseRain = 'critical';
+  else if (rain24h >= th.heavyRainfall24h.high || peakHourlyRain >= 12) baseRain = 'high';
+  else if (rain24h >= th.heavyRainfall24h.moderate || peakHourlyRain >= 6) baseRain = 'moderate';
+  const rainLevel = elevateLevel(baseRain, sens.heavyRainfall);
+
+  const maxWind = Math.max(safeMax(winds24, 0), safeMax(dailyWindMax.slice(0, 2), 0));
+  const maxGust = safeMax(gusts24, maxWind);
+  const effectiveWind = Math.max(maxWind, maxGust * 0.85);
+  const windIdx = winds.indexOf(safeMax(winds24, 0));
+  const windTime = windIdx >= 0 ? formatHourIST(times[windIdx]) : 'forecast window';
+
+  let baseWind: RiskLevel = 'low';
+  if (effectiveWind >= th.strongWindKmh.critical) baseWind = 'critical';
+  else if (effectiveWind >= th.strongWindKmh.high) baseWind = 'high';
+  else if (effectiveWind >= th.strongWindKmh.moderate) baseWind = 'moderate';
+  const windLevel = elevateLevel(baseWind, sens.strongWinds);
+
+  const total7DayRain = safeSum(dailyRainSum.length ? dailyRainSum : precipHourly);
+  const avgHumidity = safeAvg(humidity.slice(0, 24), 55);
+  const avgSoilMoisture = safeAvg(soilMoisture.slice(0, 24), null);
+  const dryDaysCount = dailyRainSum.length ? dailyRainSum.filter((r) => (r ?? 0) < 1).length : total7DayRain < 1 ? 3 : 0;
+
+  let baseWater: RiskLevel = 'low';
+  const lowSoil = avgSoilMoisture !== null && avgSoilMoisture < 0.14;
+  const veryLowSoil = avgSoilMoisture !== null && avgSoilMoisture < 0.09;
+  if (
+    (total7DayRain < 2 && effectiveMaxTemp >= th.waterStressTemp + 4 && (avgHumidity ?? 55) < 38) ||
+    (veryLowSoil && total7DayRain < 2 && effectiveMaxTemp >= th.waterStressTemp)
+  ) {
+    baseWater = 'critical';
+  } else if (
+    (total7DayRain < 3 && effectiveMaxTemp >= th.waterStressTemp + 1 && (avgHumidity ?? 55) < 48) ||
+    (lowSoil && total7DayRain < 3)
+  ) {
+    baseWater = 'high';
+  } else if (dryDaysCount >= 5 && effectiveMaxTemp >= th.waterStressTemp - 2 && (avgHumidity ?? 55) < 60) {
+    baseWater = 'moderate';
+  }
+  const waterLevel = elevateLevel(baseWater, sens.waterStress);
+
+  const indicators: RiskIndicator[] = [
+    {
+      id: 'frost',
+      nameEn: 'Frost & Cold Stress',
+      nameHi: 'पाला और शीत तनाव',
+      ...LEVEL_META[frostLevel],
+      observedValue: `${effectiveMinTemp.toFixed(1)} °C`,
+      thresholdSummaryEn: `Watch ≤ ${th.frost.moderate}°C · High ≤ ${th.frost.high}°C · Critical ≤ ${th.frost.critical}°C`,
+      thresholdSummaryHi: `सतर्कता ≤ ${th.frost.moderate}°C · अधिक ≤ ${th.frost.high}°C · गंभीर ≤ ${th.frost.critical}°C`,
+      triggerEn:
+        frostLevel === 'low'
+          ? `Minimum forecast temperature (${effectiveMinTemp.toFixed(1)}°C around ${minTempTime}) remains above the ${th.frost.moderate}°C watch band for ${crop.nameEn}.`
+          : `Minimum forecast temperature drops to ${effectiveMinTemp.toFixed(1)}°C around ${minTempTime}, crossing ${crop.nameEn}'s frost watch threshold (stage sensitivity ×${sens.frost.toFixed(2)}).`,
+      triggerHi:
+        frostLevel === 'low'
+          ? `न्यूनतम तापमान (${effectiveMinTemp.toFixed(1)}°C, लगभग ${minTempTime}) ${crop.nameHi} की ${th.frost.moderate}°C सतर्कता सीमा से ऊपर है।`
+          : `न्यूनतम तापमान ${minTempTime} के आसपास ${effectiveMinTemp.toFixed(1)}°C तक गिर रहा है, जो ${crop.nameHi} की पाला सीमा को पार करता है (अवस्था संवेदनशीलता ×${sens.frost.toFixed(2)})।`,
+      guidanceEn:
+        frostLevel === 'low'
+          ? 'Normal cold-season field monitoring; check morning dew and thermometer readings in low-lying plots.'
+          : 'Consider light evening irrigation if soil is dry, cover young nursery beds with thatch/polythene, and verify local IMD frost advisories.',
+      guidanceHi:
+        frostLevel === 'low'
+          ? 'सामान्य निगरानी रखें; निचले खेतों में सुबह के तापमान पर नज़र रखें।'
+          : 'यदि मिट्टी सूखी हो तो शाम को हल्की सिंचाई पर विचार करें, नर्सरी/छोटे पौधों को पुआल या शीट से ढकें और स्थानीय IMD सलाह देखें।',
+    },
+    {
+      id: 'heatStress',
+      nameEn: 'Heat Stress',
+      nameHi: 'ताप तनाव / लू',
+      ...LEVEL_META[heatLevel],
+      observedValue: `${effectiveMaxTemp.toFixed(1)} °C`,
+      thresholdSummaryEn: `Moderate ≥ ${th.heatStress.moderate}°C · High ≥ ${th.heatStress.high}°C · Critical ≥ ${th.heatStress.critical}°C`,
+      thresholdSummaryHi: `मध्यम ≥ ${th.heatStress.moderate}°C · अधिक ≥ ${th.heatStress.high}°C · गंभीर ≥ ${th.heatStress.critical}°C`,
+      triggerEn:
+        heatLevel === 'low'
+          ? `Peak forecast temperature (${effectiveMaxTemp.toFixed(1)}°C around ${maxTempTime}) stays below ${th.heatStress.moderate}°C.`
+          : `Peak temperature reaches ${effectiveMaxTemp.toFixed(1)}°C around ${maxTempTime}, exceeding ${crop.nameEn}'s ${th.heatStress.moderate}°C heat band during ${stage.labelEn}.`,
+      triggerHi:
+        heatLevel === 'low'
+          ? `अधिकतम तापमान (${effectiveMaxTemp.toFixed(1)}°C, लगभग ${maxTempTime}) ${th.heatStress.moderate}°C सीमा से नीचे है।`
+          : `अधिकतम तापमान ${maxTempTime} के आसपास ${effectiveMaxTemp.toFixed(1)}°C तक पहुँच रहा है, जो ${stage.labelHi} में ${crop.nameHi} की ${th.heatStress.moderate}°C सीमा से अधिक है।`,
+      guidanceEn:
+        heatLevel === 'low'
+          ? 'Temperatures are within typical comfort bands for this crop.'
+          : 'Avoid midday field operations, maintain adequate soil moisture via early morning/evening irrigation, and use organic mulch to cool root zones.',
+      guidanceHi:
+        heatLevel === 'low'
+          ? 'वर्तमान तापमान फसल के लिए सामान्य सीमा के भीतर है।'
+          : 'दोपहर में खेत के काम से बचें, सुबह/शाम सिंचाई से नमी बनाए रखें और जड़ों को ठंडा रखने के लिए जैविक मल्चिंग का उपयोग करें।',
+    },
+    {
+      id: 'heavyRainfall',
+      nameEn: 'Heavy Rainfall & Waterlogging',
+      nameHi: 'भारी वर्षा और जलभराव',
+      ...LEVEL_META[rainLevel],
+      observedValue: `${rain24h.toFixed(1)} mm / 24h`,
+      thresholdSummaryEn: `Moderate ≥ ${th.heavyRainfall24h.moderate}mm · High ≥ ${th.heavyRainfall24h.high}mm · Critical ≥ ${th.heavyRainfall24h.critical}mm`,
+      thresholdSummaryHi: `मध्यम ≥ ${th.heavyRainfall24h.moderate}mm · अधिक ≥ ${th.heavyRainfall24h.high}mm · गंभीर ≥ ${th.heavyRainfall24h.critical}mm`,
+      triggerEn:
+        rainLevel === 'low'
+          ? `24h precipitation (${rain24h.toFixed(1)} mm, peak ${peakHourlyRain.toFixed(1)} mm/h) is below waterlogging thresholds.`
+          : `Forecast shows ${rain24h.toFixed(1)} mm rainfall (peak ${peakHourlyRain.toFixed(1)} mm/h around ${rainPeakLabel}), triggering ${rainLevel} waterlogging watch for ${crop.nameEn}.`,
+      triggerHi:
+        rainLevel === 'low'
+          ? `24 घंटे की वर्षा (${rain24h.toFixed(1)} मिमी) जलभराव सीमा से नीचे है।`
+          : `पूर्वानुमान में ${rain24h.toFixed(1)} मिमी वर्षा (${rainPeakLabel} के आसपास ${peakHourlyRain.toFixed(1)} मिमी/घंटा) दर्शाई गई है, जिससे जलभराव की चेतावनी बनती है।`,
+      guidanceEn:
+        rainLevel === 'low'
+          ? 'Routine field drainage upkeep is sufficient.'
+          : 'Clear field drainage bunds and channels beforehand, postpone irrigation and spray applications, and harvest mature produce early if safe.',
+      guidanceHi:
+        rainLevel === 'low'
+          ? 'खेत की सामान्य जल निकासी व्यवस्था बनाए रखें।'
+          : 'खेत की नालियों और मेड़ों की सफाई पहले से कर लें, सिंचाई व छिड़काव टालें, और पकी हुई फसल की समय रहते कटाई पर विचार करें।',
+    },
+    {
+      id: 'strongWinds',
+      nameEn: 'Strong Winds & Lodging',
+      nameHi: 'तेज़ हवाएँ और फसल गिरना',
+      ...LEVEL_META[windLevel],
+      observedValue: `${maxWind.toFixed(0)} km/h (gusts ${maxGust.toFixed(0)})`,
+      thresholdSummaryEn: `Moderate ≥ ${th.strongWindKmh.moderate} km/h · High ≥ ${th.strongWindKmh.high} km/h · Critical ≥ ${th.strongWindKmh.critical} km/h`,
+      thresholdSummaryHi: `मध्यम ≥ ${th.strongWindKmh.moderate} km/h · अधिक ≥ ${th.strongWindKmh.high} km/h · गंभीर ≥ ${th.strongWindKmh.critical} km/h`,
+      triggerEn:
+        windLevel === 'low'
+          ? `Peak wind (${maxWind.toFixed(0)} km/h, gusts ${maxGust.toFixed(0)} km/h) stays below lodging thresholds.`
+          : `Winds up to ${maxWind.toFixed(0)} km/h (gusts ${maxGust.toFixed(0)} km/h near ${windTime}) pose lodging/physical stress risk at ${stage.labelEn}.`,
+      triggerHi:
+        windLevel === 'low'
+          ? `अधिकतम हवा (${maxWind.toFixed(0)} किमी/घंटा) फसल गिरने की सीमा से कम है।`
+          : `${windTime} के आसपास ${maxWind.toFixed(0)} किमी/घंटा (झोंके ${maxGust.toFixed(0)} किमी/घंटा) हवा ${stage.labelHi} में फसल झुकने का जोखिम बढ़ाती है।`,
+      guidanceEn:
+        windLevel === 'low'
+          ? 'Wind speeds are manageable; normal operations can proceed.'
+          : 'Avoid flood irrigation right before high winds (wet soil loosens root anchorage), reinforce stakes/trellises for tomato or sugarcane.',
+      guidanceHi:
+        windLevel === 'low'
+          ? 'हवा की गति सामान्य है; नियमित कृषि कार्य किए जा सकते हैं।'
+          : 'तेज़ हवा से ठीक पहले भारी सिंचाई न करें (गीली मिट्टी में जड़ें ढीली होती हैं), टमाटर/गन्ने को सहारा मजबूत करें।',
+    },
+    {
+      id: 'waterStress',
+      nameEn: 'Potential Water Stress',
+      nameHi: 'संभावित जल / नमी तनाव',
+      ...LEVEL_META[waterLevel],
+      observedValue:
+        avgSoilMoisture !== null
+          ? `${total7DayRain.toFixed(1)} mm / 7d · Soil ${(avgSoilMoisture * 100).toFixed(0)}%`
+          : `${total7DayRain.toFixed(1)} mm / 7d · RH ${avgHumidity !== null ? Math.round(avgHumidity) : '--'}%`,
+      thresholdSummaryEn: `Dry 7d outlook (<3mm) + high temp (≥${th.waterStressTemp}°C) + low RH/soil moisture`,
+      thresholdSummaryHi: `7 दिन कम बारिश (<3mm) + अधिक ताप (≥${th.waterStressTemp}°C) + कम नमी`,
+      triggerEn:
+        waterLevel === 'low'
+          ? `Rainfall/humidity balance (${total7DayRain.toFixed(1)} mm over outlook, ${avgHumidity !== null ? Math.round(avgHumidity) : '--'}% RH) shows low moisture-deficit pressure.`
+          : `Low expected rain (${total7DayRain.toFixed(1)} mm) paired with ${avgHumidity !== null ? Math.round(avgHumidity) : '--'}% RH${avgSoilMoisture !== null ? ` and ${(avgSoilMoisture * 100).toFixed(0)}% surface soil moisture` : ''} indicates drying stress.`,
+      triggerHi:
+        waterLevel === 'low'
+          ? `वर्षा व आर्द्रता संतुलन (${total7DayRain.toFixed(1)} मिमी, ${avgHumidity !== null ? Math.round(avgHumidity) : '--'}% नमी) से जल तनाव कम है।`
+          : `कम संभावित बारिश (${total7DayRain.toFixed(1)} मिमी) और ${avgHumidity !== null ? Math.round(avgHumidity) : '--'}% आर्द्रता${avgSoilMoisture !== null ? ` व ${(avgSoilMoisture * 100).toFixed(0)}% ऊपरी मिट्टी नमी` : ''} सूखे के तनाव का संकेत देती है।`,
+      guidanceEn:
+        waterLevel === 'low'
+          ? 'Continue scheduled irrigation based on manual soil feel check.'
+          : 'Check root-zone moisture manually at 5–10 cm depth; schedule efficient morning/evening irrigation and retain crop residue mulch.',
+      guidanceHi:
+        waterLevel === 'low'
+          ? 'मिट्टी की नमी हाथ से जांचकर नियमित सिंचाई जारी रखें।'
+          : '5–10 सेमी गहराई पर मिट्टी की नमी जांचें; सुबह/शाम सिंचाई की योजना बनाएं और पलवार (मल्च) का उपयोग करें।',
+    },
+  ];
+
+  let overallLevel: RiskLevel = 'low';
+  for (const ind of indicators) {
+    overallLevel = maxLevel(overallLevel, ind.level);
+  }
+
+  return {
+    crop: {
+      id: crop.id,
+      nameEn: crop.nameEn,
+      nameHi: crop.nameHi,
+      seasonEn: crop.seasonEn,
+      seasonHi: crop.seasonHi,
+    },
+    stage,
+    overall: LEVEL_META[overallLevel],
+    indicators,
+    metrics: {
+      minTemp: Number(effectiveMinTemp.toFixed(1)),
+      maxTemp: Number(effectiveMaxTemp.toFixed(1)),
+      rain24h: Number(rain24h.toFixed(1)),
+      total7DayRain: Number(total7DayRain.toFixed(1)),
+      maxWind: Number(maxWind.toFixed(1)),
+      maxGust: Number(maxGust.toFixed(1)),
+      avgHumidity: avgHumidity !== null ? Math.round(avgHumidity) : null,
+      avgSoilMoisture: avgSoilMoisture !== null ? Number(avgSoilMoisture.toFixed(3)) : null,
+    },
+    references: {
+      noteEn: crop.referenceNoteEn,
+      noteHi: crop.referenceNoteHi,
+      expertQuestionEn: crop.expertQuestionEn,
+      expertQuestionHi: crop.expertQuestionHi,
+      disclaimerEn:
+        'Illustrative weather-risk heuristic only — not a calibrated crop damage model or agronomic prescription. Field microclimate, variety, and irrigation status vary. Consult IMD/KVK before major decisions.',
+      disclaimerHi:
+        'यह केवल मौसम-आधारित संकेतात्मक जोखिम विश्लेषण है — फसल नुकसान का वैज्ञानिक प्रमाणित अनुमान नहीं। खेत की स्थानीय स्थिति और किस्म अलग हो सकती है; बड़े निर्णय से पहले IMD/कृषि विज्ञान केंद्र (KVK) से सलाह लें।',
+    },
+  };
+}
+
+export function simulateWeatherAssessment(params: {
+  minTemp: number;
+  maxTemp: number;
+  rain24h: number;
+  windKmh: number;
+  humidity: number;
+  dryDays: number;
+  cropId: CropId;
+  stageId: GrowthStageId;
+}): CropRiskAssessment {
+  const now = new Date();
+  const times = Array.from({ length: 24 }, (_, i) => new Date(now.getTime() + i * 3600_000).toISOString().slice(0, 16));
+  const temps = times.map((_, i) => {
+    const ratio = Math.sin(((i - 4) / 24) * Math.PI * 2) * 0.5 + 0.5;
+    return Number((params.minTemp + (params.maxTemp - params.minTemp) * ratio).toFixed(1));
+  });
+  const perHourRain = Number((params.rain24h / 6).toFixed(2));
+  const precip = times.map((_, i) => (i >= 6 && i < 12 ? perHourRain : 0));
+  const dailyRain = Array.from({ length: 7 }, (_, d) => (d === 0 ? params.rain24h : d < 7 - params.dryDays ? 4 : 0));
+
+  const synthetic: WeatherForecast = {
+    source: 'demo',
+    provider: 'Hypothetical Simulator',
+    timezone: 'Asia/Kolkata',
+    fetchedAt: now.toISOString(),
+    coordinates: { latitude: 28.4744, longitude: 77.504 },
+    current: {
+      time: times[0],
+      temperature: params.minTemp,
+      apparentTemperature: params.minTemp,
+      humidity: params.humidity,
+      windSpeed: params.windKmh,
+      windGusts: Math.round(params.windKmh * 1.25),
+      precipitation: perHourRain,
+      rainProbability: params.rain24h > 0 ? 80 : 10,
+      soilTemperature: null,
+      soilMoisture: null,
+      sunrise: null,
+      sunset: null,
+      weatherCode: params.rain24h > 10 ? 63 : 1,
+      condition: { en: 'Simulated scenario', hi: 'काल्पनिक परिदृश्य', icon: 'partly-cloudy' },
+    },
+    hourly: {
+      time: times,
+      temperature_2m: temps,
+      relative_humidity_2m: Array(24).fill(params.humidity),
+      precipitation: precip,
+      wind_speed_10m: Array(24).fill(params.windKmh),
+      wind_gusts_10m: Array(24).fill(Math.round(params.windKmh * 1.25)),
+    },
+    daily: {
+      time: Array.from({ length: 7 }, (_, d) => new Date(now.getTime() + d * 86400_000).toISOString().slice(0, 10)),
+      temperature_2m_min: Array(7).fill(params.minTemp),
+      temperature_2m_max: Array(7).fill(params.maxTemp),
+      precipitation_sum: dailyRain,
+      wind_speed_10m_max: Array(7).fill(params.windKmh),
+    },
+  };
+
+  return assessCropRisks(synthetic, params.cropId, params.stageId);
+}
+
+export function buildMorningBriefing(
+  assessment: CropRiskAssessment,
+  locationLabel: string,
+  language: Language,
+): string {
+  const hi = language === 'hi';
+  const cropName = hi ? assessment.crop.nameHi : assessment.crop.nameEn;
+  const stageName = hi ? assessment.stage.labelHi : assessment.stage.labelEn;
+  const overallLabel = hi ? assessment.overall.labelHi : assessment.overall.labelEn;
+  const topRisks = assessment.indicators.filter((i) => i.level !== 'low');
+  const m = assessment.metrics;
+
+  if (hi) {
+    const riskText = topRisks.length
+      ? `मुख्य ध्यान देने योग्य जोखिम: ${topRisks.map((r) => `${r.nameHi} (${r.labelHi})`).join(', ')}।`
+      : 'अगले 24 घंटों में पाला, लू या भारी बारिश का कोई बड़ा मौसमी संकेत नहीं है।';
+    return `सुप्रभात किसान मित्र। ${locationLabel} में आपकी ${cropName} (${stageName}) फसल के लिए आज कुल मौसम जोखिम '${overallLabel}' स्तर पर है। तापमान ${m.minTemp}°C से ${m.maxTemp}°C के बीच रहने और 24 घंटे में ${m.rain24h} मिमी वर्षा व ${m.maxWind} किमी/घंटा हवा की संभावना है। ${riskText}`;
+  }
+
+  const riskText = topRisks.length
+    ? `Key watches: ${topRisks.map((r) => `${r.nameEn} (${r.labelEn})`).join(', ')}.`
+    : 'No major frost, heatwave, or heavy rainfall triggers are active for the next 24 hours.';
+  return `Good morning. For your ${cropName} (${stageName}) near ${locationLabel}, overall weather exposure today is ${overallLabel}. Temperatures range from ${m.minTemp}°C to ${m.maxTemp}°C, with ${m.rain24h} mm rain expected in 24 hours and peak winds around ${m.maxWind} km/h. ${riskText}`;
+}
+
+export function buildClientOfflineAssistantReply(params: {
+  question: string;
+  assessment: CropRiskAssessment;
+  locationLabel: string;
+  language: Language;
+}): AssistantResponse {
+  const { question, assessment, locationLabel, language } = params;
+  const hi = language === 'hi';
+  const qLower = question.toLowerCase();
+  const cropName = hi ? assessment.crop.nameHi : assessment.crop.nameEn;
+  const stageName = hi ? assessment.stage.labelHi : assessment.stage.labelEn;
+  const m = assessment.metrics;
+  const elevated = assessment.indicators.filter((i) => i.level !== 'low');
+
+  let focus = '';
+  const frost = assessment.indicators.find((i) => i.id === 'frost');
+  const rain = assessment.indicators.find((i) => i.id === 'heavyRainfall');
+  if (/frost|cold|पाला|ठंड/.test(qLower) && frost) {
+    focus = hi ? frost.triggerHi : frost.triggerEn;
+  } else if (/rain|बारिश|वर्षा/.test(qLower) && rain) {
+    focus = hi ? rain.triggerHi : rain.triggerEn;
+  }
+
+  return {
+    mode: 'offline-fallback',
+    modelId: 'kisanshield-local-rules',
+    language,
+    weatherExplanation: hi
+      ? `${locationLabel} में ${cropName} (${stageName}) के लिए न्यूनतम तापमान ${m.minTemp}°C, अधिकतम ${m.maxTemp}°C, 24 घंटे बारिश ${m.rain24h} मिमी और हवा ${m.maxWind} किमी/घंटा अनुमानित है।${focus ? ' ' + focus : ''}`
+      : `For ${cropName} (${stageName}) near ${locationLabel}, forecast temperatures span ${m.minTemp}°C to ${m.maxTemp}°C, with ${m.rain24h} mm 24h rain and ${m.maxWind} km/h peak wind.${focus ? ' ' + focus : ''}`,
+    potentialRisks: elevated.length
+      ? elevated.map((i) => (hi ? `${i.nameHi} (${i.labelHi}): ${i.triggerHi}` : `${i.nameEn} (${i.labelEn}): ${i.triggerEn}`))
+      : [
+          hi
+            ? `${cropName} के लिए सभी पाँच मौसमी संकेतक अभी 'कम' श्रेणी में हैं।`
+            : `All five tracked weather indicators are currently Low for ${cropName}.`,
+        ],
+    precautionaryGuidance: elevated.length
+      ? elevated.map((i) => (hi ? i.guidanceHi : i.guidanceEn))
+      : hi
+        ? CROPS[assessment.crop.id].offlineTipsHi
+        : CROPS[assessment.crop.id].offlineTipsEn,
+    expertQuestions: [
+      hi ? assessment.references.expertQuestionHi : assessment.references.expertQuestionEn,
+      hi
+        ? 'क्या स्थानीय KVK या IMD जिला सलाह में आज रात के लिए कोई विशेष चेतावनी है?'
+        : 'Is there any updated district IMD Agromet alert for tonight?',
+    ],
+    monitoringActivities: hi
+      ? [
+          'सुबह खेत के निचले हिस्से में पत्तियों पर पाले, झुलसा या मुरझाने के लक्षण देखें।',
+          '5–10 सेमी गहराई पर मिट्टी की नमी हाथ से जांचें।',
+        ]
+      : [
+          'Inspect low-lying plot edges early morning for frost, dew, or wilting.',
+          'Check topsoil moisture at 5–10 cm depth before irrigating.',
+        ],
+    disclaimer: hi ? assessment.references.disclaimerHi : assessment.references.disclaimerEn,
+  };
+}

@@ -1,0 +1,20 @@
+{
+  "name": "kisanshield-backend",
+  "version": "1.0.0",
+  "description": "KisanShield AWS Lambda & local Node.js backend for crop weather risk intelligence",
+  "private": true,
+  "scripts": {
+    "dev": "node local-server.js",
+    "start": "node local-server.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "@aws-sdk/client-bedrock-runtime": "^3.750.0",
+    "@aws-sdk/client-dynamodb": "^3.750.0",
+    "@aws-sdk/client-sns": "^3.750.0",
+    "@aws-sdk/lib-dynamodb": "^3.750.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

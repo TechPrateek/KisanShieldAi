@@ -1,0 +1,58 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg-canvas: #f7f5ee;
+    --bg-surface: #ffffff;
+    --bg-surface-muted: #eef2ea;
+    --bg-hero: #113c30;
+    --text-primary: #122921;
+    --text-secondary: #425a51;
+    --border-subtle: #d6dfd3;
+    --accent-emerald: #15805a;
+    --accent-lime: #e1fa9b;
+  }
+
+  .dark {
+    --bg-canvas: #0b1813;
+    --bg-surface: #12251d;
+    --bg-surface-muted: #183228;
+    --bg-hero: #0d2b22;
+    --text-primary: #f1f5ec;
+    --text-secondary: #a9bdb3;
+    --border-subtle: #254437;
+    --accent-emerald: #2ebd85;
+    --accent-lime: #d5f57e;
+  }
+
+  html {
+    font-family: 'Manrope', 'Noto Sans Devanagari', system-ui, -apple-system, sans-serif;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    margin: 0;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  a:focus-visible {
+    outline: 3px solid #15805a;
+    outline-offset: 2px;
+  }
+}
+
+.ks-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 1.25rem;
+  box-shadow: 0 4px 20px rgba(17, 60, 48, 0.05);
+}
+
+.dark .ks-card {
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.28);
+}
