@@ -142,6 +142,77 @@ describe('Lambda Handlers & Validation', () => {
     assert.equal(missingWeather.statusCode, 400);
   });
 
+  it('gives distinct intent-specific answers for different questions and handles -2C potato frost without आलू/लू regex clash', async () => {
+    const calmWeather = {
+      hourly: {
+        time: Array(24).fill('2026-12-18T14:00'),
+        temperature_2m: [9, 10, 12, 16, 22, 15, 11, 9],
+        relative_humidity_2m: Array(24).fill(60),
+        precipitation: Array(24).fill(0),
+        wind_speed_10m: Array(24).fill(10),
+        wind_gusts_10m: Array(24).fill(12),
+      },
+      daily: {
+        time: ['2026-12-18'],
+        temperature_2m_min: [8.6],
+        temperature_2m_max: [22.1],
+        precipitation_sum: [0],
+        wind_speed_10m_max: [10.8],
+      },
+    };
+
+    const frostRes = await assistantFn.handler({
+      httpMethod: 'POST',
+      path: '/api/assistant',
+      body: JSON.stringify({
+        question: 'मेरी आलू की फसल आगरा में है। आज रात तापमान -2°C होने की संभावना है। पाले से फसल को बचाने के लिए मुझे क्या करना चाहिए?',
+        cropId: 'potato',
+        growthStage: 'flowering',
+        locationLabel: 'Agra, Uttar Pradesh',
+        language: 'hi',
+        weatherData: calmWeather,
+      }),
+    });
+    assert.equal(frostRes.statusCode, 200);
+    const frostBody = JSON.parse(frostRes.body);
+    assert.match(frostBody.weatherExplanation, /-2°C/);
+    assert.doesNotMatch(frostBody.weatherExplanation, /29°C/);
+    assert.ok(frostBody.precautionaryGuidance.some((g) => /हल्की सिंचाई|पुआल|पॉलिथीन/.test(g)));
+
+    const rainRes = await assistantFn.handler({
+      httpMethod: 'POST',
+      path: '/api/assistant',
+      body: JSON.stringify({
+        question: 'Is heavy rainfall expected tomorrow?',
+        cropId: 'wheat',
+        growthStage: 'vegetative',
+        locationLabel: 'Agra, Uttar Pradesh',
+        language: 'en',
+        weatherData: calmWeather,
+      }),
+    });
+    const monitorRes = await assistantFn.handler({
+      httpMethod: 'POST',
+      path: '/api/assistant',
+      body: JSON.stringify({
+        question: 'What should I monitor in my wheat field?',
+        cropId: 'wheat',
+        growthStage: 'vegetative',
+        locationLabel: 'Agra, Uttar Pradesh',
+        language: 'en',
+        weatherData: calmWeather,
+      }),
+    });
+    const rainBody = JSON.parse(rainRes.body);
+    const monitorBody = JSON.parse(monitorRes.body);
+
+    assert.notDeepEqual(rainBody.precautionaryGuidance, monitorBody.precautionaryGuidance);
+    assert.notDeepEqual(rainBody.monitoringActivities, monitorBody.monitoringActivities);
+    assert.notEqual(rainBody.expertQuestions[0], monitorBody.expertQuestions[0]);
+    assert.match(rainBody.precautionaryGuidance.join(' '), /drainage/i);
+    assert.match(monitorBody.monitoringActivities.join(' '), /corners|topsoil/i);
+  });
+
   it('isolates farm CRUD records per userId and enforces SNS consent', async () => {
     const userA = { 'x-user-id': 'farmer_alpha_1' };
     const userB = { 'x-user-id': 'farmer_beta_2' };

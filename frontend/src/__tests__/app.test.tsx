@@ -1,7 +1,12 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import App from '../App';
-import { RiskValidationError, assessCropRisks, simulateWeatherAssessment } from '../utils/riskEngine';
+import {
+  RiskValidationError,
+  assessCropRisks,
+  buildClientOfflineAssistantReply,
+  simulateWeatherAssessment,
+} from '../utils/riskEngine';
 import { createGreaterNoidaDemoForecast } from '../utils/demoData';
 import { getCachedWeather, saveCachedWeather, clearCachedWeather } from '../services/api';
 
@@ -115,5 +120,34 @@ describe('KisanShield Frontend & Risk Engine', () => {
         stageId: 'vegetative',
       }),
     ).toThrow(RiskValidationError);
+  });
+
+  it('produces distinct client offline assistant replies per question and handles -2C potato frost in Hindi', () => {
+    const demo = createGreaterNoidaDemoForecast();
+    const assessment = assessCropRisks(demo, 'potato', 'flowering');
+
+    const frostReply = buildClientOfflineAssistantReply({
+      question: 'मेरी आलू की फसल आगरा में है। आज रात तापमान -2°C होने की संभावना है। पाले से फसल को बचाने के लिए मुझे क्या करना चाहिए?',
+      assessment,
+      locationLabel: 'Agra, Uttar Pradesh',
+      language: 'hi',
+    });
+    expect(frostReply.weatherExplanation).toContain('-2°C');
+    expect(frostReply.precautionaryGuidance.join(' ')).toMatch(/हल्की सिंचाई|पुआल/);
+
+    const rainReply = buildClientOfflineAssistantReply({
+      question: 'Is heavy rainfall expected tomorrow?',
+      assessment,
+      locationLabel: 'Agra, Uttar Pradesh',
+      language: 'en',
+    });
+    const windReply = buildClientOfflineAssistantReply({
+      question: 'Strong wind lodging protection tips?',
+      assessment,
+      locationLabel: 'Agra, Uttar Pradesh',
+      language: 'en',
+    });
+    expect(rainReply.precautionaryGuidance).not.toEqual(windReply.precautionaryGuidance);
+    expect(rainReply.expertQuestions[0]).not.toEqual(windReply.expertQuestions[0]);
   });
 });

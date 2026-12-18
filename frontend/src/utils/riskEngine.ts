@@ -793,6 +793,150 @@ export function buildMorningBriefing(
   return `Good morning. For your ${cropName} (${stageName}) near ${locationLabel}, overall weather exposure today is ${overallLabel}. Temperatures range from ${m.minTemp}°C to ${m.maxTemp}°C, with ${m.rain24h} mm rain expected in 24 hours and peak winds around ${m.maxWind} km/h. ${riskText}`;
 }
 
+type QuestionIntent = 'frost' | 'rain' | 'heat' | 'wind' | 'water' | 'monitor';
+
+function extractQuestionSignals(question: string): { mentionedTemp: number | null; intents: QuestionIntent[] } {
+  const q = String(question || '');
+  const qLower = q.toLowerCase();
+  const tempMatch = q.match(/(-?\d+(?:\.\d+)?)\s*(?:°\s*c|°|degree|deg|डिग्री)/i);
+  const mentionedTemp = tempMatch ? Number(tempMatch[1]) : null;
+
+  const intents: QuestionIntent[] = [];
+  if (/\bfrost\b|\bfreeze\b|\bfreezing\b|\bcold\b|पाला|पाले|शीत|ठंड/i.test(qLower)) intents.push('frost');
+  if (/\brain\b|\brainfall\b|\bwaterlog|\bflood\b|बारिश|वर्षा|जलभराव|बरसात/i.test(qLower)) intents.push('rain');
+  if (/\bheat\b|\bheatwave\b|\bhot\b|\bloo\b|(^|[^\p{L}])लू([^\p{L}]|$)|गर्मी|तपन|हीट/iu.test(qLower)) intents.push('heat');
+  if (/\bwind\b|\bwinds\b|\bgust\b|\blodging\b|\bstorm\b|हवा|हवाएँ|आंधी|तूफान|गिरने/i.test(qLower)) intents.push('wind');
+  if (/\bdry\b|\bdrought\b|\birrigat|\bmoisture\b|सिंचाई|सूखा|नमी|पानी/i.test(qLower)) intents.push('water');
+  if (/\bmonitor|\bcheck\b|\binspect|\bfield\b|निगरानी|जांच|जाँच|देखरेख/i.test(qLower)) intents.push('monitor');
+
+  return { mentionedTemp: Number.isFinite(mentionedTemp) ? mentionedTemp : null, intents };
+}
+
+function buildIntentGuidance(intent: QuestionIntent, cropName: string, stageName: string, hi: boolean) {
+  switch (intent) {
+    case 'frost':
+      return {
+        precautions: hi
+          ? [
+              'यदि खेत की मिट्टी सूखी हो, तो शाम को हल्की सिंचाई करें ताकि मिट्टी की नमी रात में गर्मी बनाए रखे (पानी खड़ा न होने दें)।',
+              `छोटे या कोमल ${cropName} के पौधों/नर्सरी को शाम को पुआल या पॉलिथीन शीट से ढकें और सुबह धूप निकलने पर हटा दें।`,
+              'ठंडी उत्तर-पश्चिमी हवा रोकने के लिए खेत के किनारे टाट/पुआल की आड़ लगाएँ, और पाले से पहले भारी नाइट्रोजन खाद टालें।',
+            ]
+          : [
+              'If topsoil is dry, apply light evening irrigation to help soil moisture buffer overnight heat (avoid standing water).',
+              `Cover tender ${cropName} shoots or nursery beds with straw or polythene before nightfall and uncover after sunrise.`,
+              'Place temporary windbreaks on the cold windward edge and avoid tillage or heavy nitrogen right before frost.',
+            ],
+        monitoring: hi
+          ? [
+              'सूर्योदय के बाद निचले हिस्सों और मेड़ों पर पत्तियों की जाँच करें कि कहीं पत्तियाँ काली या पानी भरी तो नहीं हैं।',
+              'सुबह खेत में ऊपरी नमी और पाले के शुरुआती लक्षण देखें।',
+            ]
+          : [
+              'Inspect low-lying plot pockets after sunrise for water-soaked, darkened, or wilted leaves.',
+              'Check early-morning frost accumulation and topsoil moisture.',
+            ],
+        expertQuestion: hi
+          ? `${cropName} की ${stageName} अवस्था में पाले के खतरे के लिए शाम की हल्की सिंचाई या आवरण का सबसे सुरक्षित तरीका क्या रहेगा?`
+          : `For ${cropName} at ${stageName}, what light irrigation or cover timing is safest if frost occurs tonight?`,
+      };
+    case 'rain':
+      return {
+        precautions: hi
+          ? [
+              'बारिश से पहले खेत की जल निकासी नालियों और मेड़ों की रुकावट साफ़ करें।',
+              'सिंचाई तथा उर्वरक/स्प्रे का छिड़काव फिलहाल टाल दें।',
+            ]
+          : [
+              'Clear field drainage channels and bund outlets before rain.',
+              'Postpone scheduled irrigation and spray applications ahead of rain.',
+            ],
+        monitoring: hi
+          ? ['बारिश के बाद मेड़ों में जलभराव और पत्तियों पर झुलसा के लक्षण जाँचें।']
+          : ['Check furrows for standing water after rain and watch foliage for blight spots.'],
+        expertQuestion: hi
+          ? `अनुमानित वर्षा को देखते हुए ${cropName} में जल निकासी व स्प्रे का समय कैसे रखें?`
+          : `Given the rainfall outlook, how should drainage and input timing be managed for ${cropName}?`,
+      };
+    case 'heat':
+      return {
+        precautions: hi
+          ? [
+              'दोपहर की गर्मी में खेत के काम टालें; सिंचाई सुबह जल्दी या शाम को करें।',
+              'जड़ों को ठंडा रखने के लिए कतारों के बीच फसल अवशेष की मल्चिंग करें।',
+            ]
+          : [
+              'Avoid midday field work; irrigate in early morning or late evening.',
+              'Apply organic mulch between rows to cool root zones.',
+            ],
+        monitoring: hi
+          ? ['दोपहर में पत्तियों के मुड़ने, मुरझाने या फूल झड़ने के संकेतों की जाँच करें।']
+          : ['Check afternoon leaf rolling, wilting, or flower drop during peak heat.'],
+        expertQuestion: hi
+          ? `अधिक तापमान में ${cropName} (${stageName}) के लिए सिंचाई का अंतराल क्या रखें?`
+          : `How should irrigation intervals be adjusted for ${cropName} (${stageName}) during high daytime heat?`,
+      };
+    case 'wind':
+      return {
+        precautions: hi
+          ? [
+              'तेज़ हवा से ठीक पहले भारी सिंचाई न करें, क्योंकि गीली मिट्टी में फसल गिर सकती है।',
+              'सहारे वाले पौधों (टमाटर/गन्ना) में बाँधने व खूँटियों को मजबूत करें।',
+            ]
+          : [
+              'Avoid heavy flood irrigation before strong winds to prevent lodging.',
+              'Reinforce stakes, trellises, or cane tying.',
+            ],
+        monitoring: hi
+          ? ['हवा थमने के बाद झुके हुए पौधों और टूटे सहारों की जाँच करें।']
+          : ['Inspect field edges after strong winds for stem leaning or loosened stakes.'],
+        expertQuestion: hi
+          ? `तेज़ हवा से ${cropName} को गिरने से बचाने के लिए कौन-सा सहारा या सिंचाई क्रम अपनाएँ?`
+          : `What staking or irrigation timing reduces lodging risk in ${cropName} under strong winds?`,
+      };
+    case 'water':
+      return {
+        precautions: hi
+          ? [
+              '5–10 सेमी गहराई पर मिट्टी हाथ से जांचें और सुबह/शाम हल्की सिंचाई करें।',
+              'नमी बचाने के लिए पलवार (मल्चिंग) का उपयोग करें।',
+            ]
+          : [
+              'Check root-zone moisture at 5–10 cm depth before irrigating.',
+              'Irrigate during cooler hours and retain residue mulch.',
+            ],
+        monitoring: hi
+          ? ['दोपहर बाद पौधों में मुरझाने या मिट्टी में दरारों के लक्षण देखें।']
+          : ['Check afternoon plant turgor and surface soil cracking.'],
+        expertQuestion: hi
+          ? `${stageName} अवस्था में ${cropName} की सिंचाई का सही अंतराल क्या होना चाहिए?`
+          : `What irrigation interval is safest for ${cropName} during ${stageName}?`,
+      };
+    default:
+      return {
+        precautions: hi ? CROPS[assessmentCropFallbackId].offlineTipsHi : CROPS[assessmentCropFallbackId].offlineTipsEn,
+        monitoring: hi
+          ? [
+              'सुबह खेत के चारों कोनों में पत्तियों पर धब्बे, कीट या मुरझाने के लक्षण देखें।',
+              '5–10 सेमी गहराई पर मिट्टी की नमी हाथ से जांचें।',
+            ]
+          : [
+              'Inspect all field corners early morning for spots, pests, or wilting.',
+              'Check topsoil moisture at 5–10 cm depth by hand.',
+            ],
+        expertQuestion: hi
+          ? `${stageName} अवस्था में ${cropName} के लिए इस सप्ताह मुख्य किन लक्षणों की निगरानी करें?`
+          : `Which symptoms should be prioritized when monitoring ${cropName} at ${stageName} this week?`,
+      };
+  }
+}
+
+const assessmentCropFallbackId: CropId = 'wheat';
+
+function uniqueStrings(items: string[]): string[] {
+  return [...new Set(items.filter(Boolean))];
+}
+
 export function buildClientOfflineAssistantReply(params: {
   question: string;
   assessment: CropRiskAssessment;
@@ -801,55 +945,114 @@ export function buildClientOfflineAssistantReply(params: {
 }): AssistantResponse {
   const { question, assessment, locationLabel, language } = params;
   const hi = language === 'hi';
-  const qLower = question.toLowerCase();
   const cropName = hi ? assessment.crop.nameHi : assessment.crop.nameEn;
   const stageName = hi ? assessment.stage.labelHi : assessment.stage.labelEn;
   const m = assessment.metrics;
+  const cropProfile = CROPS[assessment.crop.id] || CROPS.wheat;
   const elevated = assessment.indicators.filter((i) => i.level !== 'low');
 
-  let focus = '';
+  const { mentionedTemp, intents } = extractQuestionSignals(question);
   const frost = assessment.indicators.find((i) => i.id === 'frost');
   const rain = assessment.indicators.find((i) => i.id === 'heavyRainfall');
-  if (/frost|cold|पाला|ठंड/.test(qLower) && frost) {
-    focus = hi ? frost.triggerHi : frost.triggerEn;
-  } else if (/rain|बारिश|वर्षा/.test(qLower) && rain) {
-    focus = hi ? rain.triggerHi : rain.triggerEn;
+  const heat = assessment.indicators.find((i) => i.id === 'heatStress');
+  const wind = assessment.indicators.find((i) => i.id === 'strongWinds');
+  const water = assessment.indicators.find((i) => i.id === 'waterStress');
+
+  const intentMap: Partial<Record<QuestionIntent, RiskIndicator | undefined>> = {
+    frost,
+    rain,
+    heat,
+    wind,
+    water,
+  };
+  const primaryIntent: QuestionIntent =
+    intents[0] ||
+    (elevated[0]?.id === 'heavyRainfall'
+      ? 'rain'
+      : elevated[0]?.id === 'heatStress'
+        ? 'heat'
+        : elevated[0]?.id === 'strongWinds'
+          ? 'wind'
+          : elevated[0]?.id === 'waterStress'
+            ? 'water'
+            : elevated[0]?.id === 'frost'
+              ? 'frost'
+              : 'monitor');
+  const focused = intentMap[primaryIntent];
+  const focus = focused ? (hi ? focused.triggerHi : focused.triggerEn) : '';
+
+  const frostScenario = mentionedTemp !== null && mentionedTemp <= cropProfile.thresholds.frost.moderate;
+  const heatScenario = mentionedTemp !== null && mentionedTemp >= cropProfile.thresholds.heatStress.moderate;
+
+  let scenarioNote = '';
+  if (frostScenario) {
+    const isCrit = mentionedTemp <= cropProfile.thresholds.frost.critical;
+    scenarioNote = hi
+      ? ` आपने प्रश्न में ${mentionedTemp}°C तापमान का उल्लेख किया है — ${cropName} के लिए यह ${isCrit ? 'गंभीर (Critical)' : 'संभावित'} पाला सीमा (≤ ${cropProfile.thresholds.frost.moderate}°C) के भीतर है।`
+      : ` You mentioned ${mentionedTemp}°C in your question — for ${cropName}, this crosses the ${isCrit ? 'Critical' : 'Frost Watch'} band (≤ ${cropProfile.thresholds.frost.moderate}°C).`;
+  } else if (heatScenario) {
+    scenarioNote = hi
+      ? ` आपने प्रश्न में ${mentionedTemp}°C तापमान का उल्लेख किया है — यह ${cropName} की ताप तनाव सीमा (≥ ${cropProfile.thresholds.heatStress.moderate}°C) से ऊपर है।`
+      : ` You mentioned ${mentionedTemp}°C in your question — this exceeds ${cropName}'s heat stress threshold (≥ ${cropProfile.thresholds.heatStress.moderate}°C).`;
   }
+
+  const potentialRisks: string[] = [];
+  if (frostScenario) {
+    potentialRisks.push(
+      hi
+        ? `प्रश्न-आधारित परिदृश्य (${mentionedTemp}°C पाला जोखिम): ${cropName} (${stageName}) को पाले से नुकसान का उच्च/गंभीर खतरा हो सकता है।`
+        : `Reported scenario (${mentionedTemp}°C Frost Risk): Tender ${cropName} (${stageName}) faces elevated frost injury exposure.`,
+    );
+  }
+  if (heatScenario) {
+    potentialRisks.push(
+      hi
+        ? `प्रश्न-आधारित परिदृश्य (${mentionedTemp}°C ताप तनाव): ${cropName} (${stageName}) में फूल/नमी तनाव बढ़ सकता है।`
+        : `Reported scenario (${mentionedTemp}°C Heat Stress): ${cropName} (${stageName}) faces elevated thermal stress risk.`,
+    );
+  }
+  if (elevated.length) {
+    for (const i of elevated) {
+      potentialRisks.push(hi ? `${i.nameHi} (${i.labelHi}): ${i.triggerHi}` : `${i.nameEn} (${i.labelEn}): ${i.triggerEn}`);
+    }
+  } else if (focused) {
+    potentialRisks.push(
+      hi
+        ? `लाइव पूर्वानुमान में ${focused.nameHi} अभी '${focused.labelHi}' (${focused.observedValue}) स्तर पर है: ${focused.triggerHi}`
+        : `In the live forecast, ${focused.nameEn} is currently ${focused.labelEn} (${focused.observedValue}): ${focused.triggerEn}`,
+    );
+  } else {
+    potentialRisks.push(
+      hi
+        ? `${cropName} के लिए सभी पाँच मौसमी संकेतक अभी 'कम' श्रेणी में हैं।`
+        : `All five tracked weather indicators are currently Low for ${cropName}.`,
+    );
+  }
+
+  const activeIntent: QuestionIntent = frostScenario ? 'frost' : heatScenario ? 'heat' : primaryIntent;
+  const details = buildIntentGuidance(activeIntent, cropName, stageName, hi);
+  const cropFallbackTips = hi ? cropProfile.offlineTipsHi : cropProfile.offlineTipsEn;
 
   return {
     mode: 'offline-fallback',
     modelId: 'kisanshield-local-rules',
     language,
     weatherExplanation: hi
-      ? `${locationLabel} में ${cropName} (${stageName}) के लिए न्यूनतम तापमान ${m.minTemp}°C, अधिकतम ${m.maxTemp}°C, 24 घंटे बारिश ${m.rain24h} मिमी और हवा ${m.maxWind} किमी/घंटा अनुमानित है।${focus ? ' ' + focus : ''}`
-      : `For ${cropName} (${stageName}) near ${locationLabel}, forecast temperatures span ${m.minTemp}°C to ${m.maxTemp}°C, with ${m.rain24h} mm 24h rain and ${m.maxWind} km/h peak wind.${focus ? ' ' + focus : ''}`,
-    potentialRisks: elevated.length
-      ? elevated.map((i) => (hi ? `${i.nameHi} (${i.labelHi}): ${i.triggerHi}` : `${i.nameEn} (${i.labelEn}): ${i.triggerEn}`))
-      : [
-          hi
-            ? `${cropName} के लिए सभी पाँच मौसमी संकेतक अभी 'कम' श्रेणी में हैं।`
-            : `All five tracked weather indicators are currently Low for ${cropName}.`,
-        ],
-    precautionaryGuidance: elevated.length
-      ? elevated.map((i) => (hi ? i.guidanceHi : i.guidanceEn))
-      : hi
-        ? CROPS[assessment.crop.id].offlineTipsHi
-        : CROPS[assessment.crop.id].offlineTipsEn,
-    expertQuestions: [
+      ? `${locationLabel} में ${cropName} (${stageName}) के लिए लाइव पूर्वानुमान में न्यूनतम तापमान ${m.minTemp}°C, अधिकतम ${m.maxTemp}°C, 24 घंटे बारिश ${m.rain24h} मिमी और हवा ${m.maxWind} किमी/घंटा अनुमानित है।${focus ? ' ' + focus : ''}${scenarioNote}`
+      : `For ${cropName} (${stageName}) near ${locationLabel}, the live forecast spans ${m.minTemp}°C to ${m.maxTemp}°C, with ${m.rain24h} mm 24h rain and ${m.maxWind} km/h peak wind.${focus ? ' ' + focus : ''}${scenarioNote}`,
+    potentialRisks,
+    precautionaryGuidance: uniqueStrings([
+      ...(activeIntent === 'monitor' ? cropFallbackTips : details.precautions),
+      ...elevated.map((i) => (hi ? i.guidanceHi : i.guidanceEn)),
+    ]),
+    expertQuestions: uniqueStrings([
+      details.expertQuestion,
       hi ? assessment.references.expertQuestionHi : assessment.references.expertQuestionEn,
       hi
         ? 'क्या स्थानीय KVK या IMD जिला सलाह में आज रात के लिए कोई विशेष चेतावनी है?'
         : 'Is there any updated district IMD Agromet alert for tonight?',
-    ],
-    monitoringActivities: hi
-      ? [
-          'सुबह खेत के निचले हिस्से में पत्तियों पर पाले, झुलसा या मुरझाने के लक्षण देखें।',
-          '5–10 सेमी गहराई पर मिट्टी की नमी हाथ से जांचें।',
-        ]
-      : [
-          'Inspect low-lying plot edges early morning for frost, dew, or wilting.',
-          'Check topsoil moisture at 5–10 cm depth before irrigating.',
-        ],
+    ]),
+    monitoringActivities: uniqueStrings(details.monitoring),
     disclaimer: hi ? assessment.references.disclaimerHi : assessment.references.disclaimerEn,
   };
 }
