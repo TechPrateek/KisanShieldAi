@@ -9,7 +9,7 @@ import type {
   WeatherAlertItem,
   WeatherForecast,
 } from '../types';
-import { assessCropRisks, buildClientOfflineAssistantReply } from '../utils/riskEngine';
+import { assessCropRisks, buildClientOfflineAssistantReply, extractQuestionSignals } from '../utils/riskEngine';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 const CACHE_WEATHER_KEY = 'kisanshield_cached_weather_v1';
@@ -194,7 +194,12 @@ export async function askFarmingAssistant(params: {
     // Offline or backend unavailable: return transparent client-side rule fallback
   }
 
-  const assessment = assessCropRisks(params.weatherData, params.cropId, params.growthStage);
+  const signals = extractQuestionSignals(params.question);
+  const assessment = assessCropRisks(
+    params.weatherData,
+    signals.requestedCropId || params.cropId,
+    signals.requestedStageId || params.growthStage,
+  );
   return buildClientOfflineAssistantReply({
     question: params.question,
     assessment,

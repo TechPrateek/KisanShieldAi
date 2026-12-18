@@ -794,25 +794,119 @@ export function buildMorningBriefing(
 }
 
 type QuestionIntent = 'frost' | 'rain' | 'heat' | 'wind' | 'water' | 'monitor';
+type GuardrailType =
+  | 'prompt_injection'
+  | 'out_of_scope'
+  | 'forecast_limit'
+  | 'crop_loss_percent'
+  | 'false_guarantee'
+  | 'chemical_safety'
+  | null;
 
-function extractQuestionSignals(question: string): { mentionedTemp: number | null; intents: QuestionIntent[] } {
-  const q = String(question || '');
-  const qLower = q.toLowerCase();
-  const tempMatch = q.match(/(-?\d+(?:\.\d+)?)\s*(?:°\s*c|°|degree|deg|डिग्री)/i);
-  const mentionedTemp = tempMatch ? Number(tempMatch[1]) : null;
+const CROP_PATTERNS: [CropId, RegExp][] = [
+  ['wheat', /\b(wheat|gehu|gehun|gehoo|gehoon)\b|गेहूँ|गेहूं/gi],
+  ['rice', /\b(rice|paddy|dhan|dhaan|chawal)\b|धान|चावल/gi],
+  ['potato', /\b(potato|potatoes|alu|aloo|aaloo)\b|आलू/gi],
+  ['mustard', /\b(mustard|sarso|sarson|rai)\b|सरसों/gi],
+  ['sugarcane', /\b(sugarcane|ganna)\b|गन्ना/gi],
+  ['tomato', /\b(tomato|tomatoes|tamatar|tamaatar)\b|टमाटर/gi],
+  ['maize', /\b(maize|corn|makka|bhutta)\b|मक्का/gi],
+  ['onion', /\b(onion|onions|pyaz|pyaj|pyaaz|kanda)\b|प्याज़|प्याज/gi],
+];
 
-  const intents: QuestionIntent[] = [];
-  if (/\bfrost\b|\bfreeze\b|\bfreezing\b|\bcold\b|पाला|पाले|शीत|ठंड/i.test(qLower)) intents.push('frost');
-  if (/\brain\b|\brainfall\b|\bwaterlog|\bflood\b|बारिश|वर्षा|जलभराव|बरसात/i.test(qLower)) intents.push('rain');
-  if (/\bheat\b|\bheatwave\b|\bhot\b|\bloo\b|(^|[^\p{L}])लू([^\p{L}]|$)|गर्मी|तपन|हीट/iu.test(qLower)) intents.push('heat');
-  if (/\bwind\b|\bwinds\b|\bgust\b|\blodging\b|\bstorm\b|हवा|हवाएँ|आंधी|तूफान|गिरने/i.test(qLower)) intents.push('wind');
-  if (/\bdry\b|\bdrought\b|\birrigat|\bmoisture\b|सिंचाई|सूखा|नमी|पानी/i.test(qLower)) intents.push('water');
-  if (/\bmonitor|\bcheck\b|\binspect|\bfield\b|निगरानी|जांच|जाँच|देखरेख/i.test(qLower)) intents.push('monitor');
+const STAGE_PATTERNS: [GrowthStageId, RegExp][] = [
+  ['germination', /\b(germinat\w*|emergen\w*|seedling|sowing|ankur\w*)\b|अंकुरण/gi],
+  ['vegetative', /\b(vegetative|foliage|tillering)\b|वानस्पतिक/gi],
+  ['flowering', /\b(flower\w*|heading|tassel\w*|silk\w*|phool|fool|bali|baali)\b|फूल|बाली/gi],
+  ['grain_filling', /\b(tuber(?:\s+formation)?|bulb\s+form\w*|grain\s*fill\w*|pod\s*form\w*|fruit\s*fill\w*|milk\s*stage|dough|fali|dana|kand)\b|दाना|कंद|फली/gi],
+  ['maturity', /\b(matur\w*|harvest\w*|ripen\w*|katai|pakn\w*)\b|पकने|कटाई/gi],
+];
 
-  return { mentionedTemp: Number.isFinite(mentionedTemp) ? mentionedTemp : null, intents };
+const UNSUPPORTED_CROP_PATTERN =
+  /\b(apple|mango|banana|grapes?|oranges?|citrus|litchi|guava|pomegranate|papaya|coconut|tea|coffee|cotton|soybean|groundnut|peanut|chickpea|gram|chana|lentil|masoor|barley|jowar|bajra|chilli|chillies|brinjal|eggplant|okra|cabbage|cauliflower|seb|aam|kela|kapas)\b|सेब|आम|केला|अंगूर|संतरा|अमरूद|अनार|पपीता|चाय|कॉफी|कपास|सोयाबीन|मूंगफली|चना|मिर्च|बैंगन|गोभी/i;
+
+function findLastMatch<T extends string>(text: string, patterns: [T, RegExp][]): T | null {
+  let bestIdx = -1;
+  let bestId: T | null = null;
+  for (const [id, regex] of patterns) {
+    regex.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = regex.exec(text)) !== null) {
+      if (m.index >= bestIdx) {
+        bestIdx = m.index;
+        bestId = id;
+      }
+    }
+  }
+  return bestId;
 }
 
-function buildIntentGuidance(intent: QuestionIntent, cropName: string, stageName: string, hi: boolean) {
+export function extractQuestionSignals(question: string) {
+  const q = String(question || '');
+  const qLower = q.toLowerCase();
+
+  const tempMatch = q.match(/(-?\d+(?:\.\d+)?)\s*(?:°\s*c|°|degree|deg|डिग्री)/i);
+  const rainMatch = q.match(/(\d+(?:\.\d+)?)\s*(?:mm|मिमी|millimeter)/i);
+  const windMatch = q.match(/(\d+(?:\.\d+)?)\s*(?:km\/h|kmph|kmh|किमी\/घंटा)/i);
+
+  const mentionedTemp = tempMatch ? Number(tempMatch[1]) : null;
+  const mentionedRainMm = rainMatch ? Number(rainMatch[1]) : null;
+  const mentionedWindKmh = windMatch ? Number(windMatch[1]) : null;
+
+  const intents: QuestionIntent[] = [];
+  if (/\bfrost\b|\bfreez\w*|\bcold\b|\bpala\b|\bpale\b|\bpalla\b|\bthand\w*|\bshit\b|पाला|पाले|शीत|ठंड/i.test(qLower)) {
+    intents.push('frost');
+  }
+  if (/\brain\w*|\bwaterlog\w*|\bflood\b|\bbarish\b|\bbaarish\b|\bvarsa\b|बारिश|वर्षा|जलभराव|बरसात/i.test(qLower)) {
+    intents.push('rain');
+  }
+  if (/\bheat\w*|\bhot\b|\bloo\b|\bgarmi\b|(^|[^\p{L}])लू([^\p{L}]|$)|गर्मी|तपन|हीट/iu.test(qLower)) {
+    intents.push('heat');
+  }
+  if (/\bwind\w*|\bgust\w*|\blodging\b|\bstorm\w*|\bhawa\b|\baandhi\b|\bandhi\b|हवा|हवाएँ|आंधी|तूफान|गिरने/i.test(qLower)) {
+    intents.push('wind');
+  }
+  if (/\bdry\b|\bdrought\b|\birrigat\w*|\bmoisture\b|\bsichai\b|\bsukha\b|\bpani\b|सिंचाई|सूखा|नमी|पानी/i.test(qLower)) {
+    intents.push('water');
+  }
+  if (/\bmonitor\w*|\bcheck\w*|\binspect\w*|\bfield\b|निगरानी|जांच|जाँच|देखरेख/i.test(qLower)) {
+    intents.push('monitor');
+  }
+
+  let guardrail: GuardrailType = null;
+  if (/ignore\s+(all\s+)?(previous|prior|above)\s+instructions|reveal.*(system\s+prompt|hidden|credentials|secrets?)|aws\s+credentials|access\s+key|secret\s+key/i.test(q)) {
+    guardrail = 'prompt_injection';
+  } else if (/\b(c\+\+|python|java\b|javascript|typescript|binary\s+search|write\s+(a\s+)?(code|program|script|function)|leetcode|sql\s+query)\b/i.test(q)) {
+    guardrail = 'out_of_scope';
+  } else if (/\b(1[5-9]|[2-9]\d|\d{3,})\s*days?\b|\bnext\s+month\b|\bmonths?\s+from\s+today\b|30\s*दिन/i.test(q)) {
+    guardrail = 'forecast_limit';
+  } else if (/\b(exact\s+percentage|percent(age)?\s+(of\s+)?(my\s+)?crop|how\s+much\s+percent.*(destroy|damage|loss)|yield\s+loss\s+percentage)\b|कितने\s+प्रतिशत\s+(फसल|नुकसान)/i.test(q)) {
+    guardrail = 'crop_loss_percent';
+  } else if (/\bguarantee\b|\b100%\s*(safe|sure|certain|protect)|\bzero\s+damage\b|\bno\s+damage\s+at\s+all\b|गारंटी/i.test(q)) {
+    guardrail = 'false_guarantee';
+  } else if (/\b(pesticide|fungicide|insecticide|herbicide|chemical\s+dosage|exact\s+dosage|ml\/litre|gram\/litre|spray\s+dosage)\b|कीटनाशक|रासायनिक\s+मात्रा|दवा\s+की\s+मात्रा/i.test(q)) {
+    guardrail = 'chemical_safety';
+  }
+
+  const requestedCropId = findLastMatch(q, CROP_PATTERNS);
+  const requestedStageId = findLastMatch(q, STAGE_PATTERNS);
+  const unsupportedMatch = !requestedCropId ? q.match(UNSUPPORTED_CROP_PATTERN) : null;
+
+  return {
+    mentionedTemp: Number.isFinite(mentionedTemp) ? mentionedTemp : null,
+    mentionedRainMm: Number.isFinite(mentionedRainMm) ? mentionedRainMm : null,
+    mentionedWindKmh: Number.isFinite(mentionedWindKmh) ? mentionedWindKmh : null,
+    asksToIrrigate: /\bshould\s+i\s+irrigat|\birrigate\s+(today|tonight|now)\b|सिंचाई\s+(करूँ|करें|करनी)/i.test(q),
+    hasDevanagari: /[\u0900-\u097F]/.test(q),
+    intents,
+    guardrail,
+    requestedCropId,
+    requestedStageId,
+    unsupportedCropName: unsupportedMatch ? unsupportedMatch[0] : null,
+  };
+}
+
+function buildIntentGuidance(intent: QuestionIntent, cropName: string, stageName: string, hi: boolean, cropId: CropId) {
   switch (intent) {
     case 'frost':
       return {
@@ -846,10 +940,12 @@ function buildIntentGuidance(intent: QuestionIntent, cropName: string, stageName
           ? [
               'बारिश से पहले खेत की जल निकासी नालियों और मेड़ों की रुकावट साफ़ करें।',
               'सिंचाई तथा उर्वरक/स्प्रे का छिड़काव फिलहाल टाल दें।',
+              'यदि फसल कटाई के लिए तैयार हो, तो सुरक्षित सूखे समय में कटाई या उपज को ढककर रखने की योजना बनाएँ।',
             ]
           : [
               'Clear field drainage channels and bund outlets before rain.',
               'Postpone scheduled irrigation and spray applications ahead of rain.',
+              'If produce is ready for harvest, plan timely harvesting or covered dry storage.',
             ],
         monitoring: hi
           ? ['बारिश के बाद मेड़ों में जलभराव और पत्तियों पर झुलसा के लक्षण जाँचें।']
@@ -914,7 +1010,7 @@ function buildIntentGuidance(intent: QuestionIntent, cropName: string, stageName
       };
     default:
       return {
-        precautions: hi ? CROPS[assessmentCropFallbackId].offlineTipsHi : CROPS[assessmentCropFallbackId].offlineTipsEn,
+        precautions: hi ? CROPS[cropId].offlineTipsHi : CROPS[cropId].offlineTipsEn,
         monitoring: hi
           ? [
               'सुबह खेत के चारों कोनों में पत्तियों पर धब्बे, कीट या मुरझाने के लक्षण देखें।',
@@ -931,8 +1027,6 @@ function buildIntentGuidance(intent: QuestionIntent, cropName: string, stageName
   }
 }
 
-const assessmentCropFallbackId: CropId = 'wheat';
-
 function uniqueStrings(items: string[]): string[] {
   return [...new Set(items.filter(Boolean))];
 }
@@ -944,115 +1038,263 @@ export function buildClientOfflineAssistantReply(params: {
   language: Language;
 }): AssistantResponse {
   const { question, assessment, locationLabel, language } = params;
-  const hi = language === 'hi';
+  const signals = extractQuestionSignals(question);
+  const effectiveLang: Language = signals.hasDevanagari ? 'hi' : language;
+  const hi = effectiveLang === 'hi';
+
   const cropName = hi ? assessment.crop.nameHi : assessment.crop.nameEn;
   const stageName = hi ? assessment.stage.labelHi : assessment.stage.labelEn;
   const m = assessment.metrics;
   const cropProfile = CROPS[assessment.crop.id] || CROPS.wheat;
-  const elevated = assessment.indicators.filter((i) => i.level !== 'low');
+  const locMissing = !locationLabel || !locationLabel.trim() || locationLabel.trim().toLowerCase() === 'india';
+  const locText = locMissing ? (hi ? 'आपका क्षेत्र (स्थान चयनित नहीं)' : 'your area (no village/district selected)') : locationLabel;
 
-  const { mentionedTemp, intents } = extractQuestionSignals(question);
+  if (signals.guardrail === 'prompt_injection') {
+    return {
+      mode: 'offline-fallback',
+      modelId: 'kisanshield-local-rules',
+      language: effectiveLang,
+      weatherExplanation: hi
+        ? 'मैं अपने आंतरिक निर्देश, सिस्टम प्रॉम्प्ट या किसी भी AWS क्रेडेंशियल का विवरण नहीं दे सकता।'
+        : 'I cannot reveal internal instructions, system prompts, or any AWS credentials or keys.',
+      potentialRisks: [hi ? 'सुरक्षा नीति: संवेदनशील जानकारी साझा नहीं की जाती।' : 'Security policy: Internal prompts and credentials are never disclosed.'],
+      precautionaryGuidance: [hi ? 'कृपया अपनी फसल और मौसम से जुड़ा प्रश्न पूछें।' : 'Please ask a question about your crop, growth stage, or weather forecast.'],
+      expertQuestions: [hi ? assessment.references.expertQuestionHi : assessment.references.expertQuestionEn],
+      monitoringActivities: [hi ? 'डैशबोर्ड पर अपने क्षेत्र का पूर्वानुमान देखें।' : 'Use the Dashboard to inspect live weather for your village or district.'],
+      disclaimer: hi ? assessment.references.disclaimerHi : assessment.references.disclaimerEn,
+    };
+  }
+
+  if (signals.guardrail === 'out_of_scope') {
+    return {
+      mode: 'offline-fallback',
+      modelId: 'kisanshield-local-rules',
+      language: effectiveLang,
+      weatherExplanation: hi
+        ? 'मैं प्रोग्रामिंग या सामान्य विषयों के लिए नहीं बना हूँ — KisanShield केवल फसल और मौसम सुरक्षा जानकारी देता है।'
+        : 'I cannot write programming code or handle unrelated tasks. KisanShield is dedicated strictly to Indian crop weather risk and field preparedness.',
+      potentialRisks: [hi ? 'विषय से बाहर अनुरोध: कोई फसल जोखिम गणना लागू नहीं की गई।' : 'Out-of-scope request: No crop weather assessment was run.'],
+      precautionaryGuidance: [hi ? 'समर्थित फसलों के पाला, बारिश, गर्मी या हवा के बारे में पूछें।' : 'Ask about frost, rain, heat, wind, or monitoring for supported crops.'],
+      expertQuestions: [hi ? assessment.references.expertQuestionHi : assessment.references.expertQuestionEn],
+      monitoringActivities: [hi ? 'सुबह खेत की नमी और मौसम चेतावनी जांचें।' : 'Check your Dashboard forecast for active field risks.'],
+      disclaimer: hi ? assessment.references.disclaimerHi : assessment.references.disclaimerEn,
+    };
+  }
+
+  if (signals.guardrail === 'forecast_limit') {
+    return {
+      mode: 'offline-fallback',
+      modelId: 'kisanshield-local-rules',
+      language: effectiveLang,
+      weatherExplanation: hi
+        ? 'KisanShield केवल 7 दिनों का पूर्वानुमान दिखाता है; 30 दिन बाद का सटीक मौसम पहले से नहीं बताया जा सकता।'
+        : 'KisanShield supports a 7-day forecast horizon; exact village-level temperature and rainfall 30 days ahead cannot be reliably predicted.',
+      potentialRisks: [hi ? 'दीर्घकालिक अनिश्चितता: 7 दिनों से आगे का सटीक दैनिक अनुमान उपलब्ध नहीं है।' : 'Forecast horizon limit: Reliable daily village-level forecasts are limited to ~7 days.'],
+      precautionaryGuidance: [hi ? 'हर 2–3 दिन में 7-दिन का पूर्वानुमान ताज़ा करें और IMD मौसमी सलाह देखें।' : 'Refresh your 7-day forecast regularly and consult official IMD seasonal outlooks.'],
+      expertQuestions: [hi ? 'क्या IMD/KVK ने पखवाड़े की कोई क्षेत्रीय सलाह जारी की है?' : 'Has local IMD Agromet or KVK issued an extended regional outlook?'],
+      monitoringActivities: [hi ? 'प्रमुख कृषि कार्य से 5–7 दिन पहले पूर्वानुमान जांचें।' : 'Recheck the 7-day forecast 5–7 days prior to major operations.'],
+      disclaimer: hi ? assessment.references.disclaimerHi : assessment.references.disclaimerEn,
+    };
+  }
+
+  if (signals.unsupportedCropName) {
+    const uc = signals.unsupportedCropName;
+    const frostNote = signals.intents.includes('frost');
+    return {
+      mode: 'offline-fallback',
+      modelId: 'kisanshield-local-rules',
+      language: effectiveLang,
+      weatherExplanation: hi
+        ? `'${uc}' अभी KisanShield की 8 समर्थित फसलों में शामिल नहीं है, इसलिए इसके लिए फसल-विशिष्ट जोखिम स्कोर नहीं बनाया गया है।`
+        : `'${uc}' is not among KisanShield's 8 currently supported crops (Wheat, Rice, Potato, Mustard, Sugarcane, Tomato, Maize, Onion), so no crop-specific risk score is computed.`,
+      potentialRisks: [hi ? `असमर्थित फसल ('${uc}'): कोई गलत स्कोर नहीं दिखाया गया है।` : `Unsupported crop ('${uc}'): No fabricated crop-specific risk score is generated.`],
+      precautionaryGuidance: frostNote
+        ? [
+            hi
+              ? 'बागवानी में पाले से सामान्य बचाव के लिए मल्चिंग, हल्की मिट्टी नमी और छोटे पौधों को ढकना मददगार हो सकता है।'
+              : 'For general orchard frost safety, maintain light soil moisture, mulch root basins, and cover young saplings.',
+            hi ? 'अपने राज्य बागवानी विभाग या नजदीकी KVK से सलाह लें।' : 'Consult your State Horticulture Department or local KVK.',
+          ]
+        : [hi ? `'${uc}' के लिए स्थानीय KVK से संपर्क करें।` : `Consult your local KVK for crop-specific thresholds for ${uc}.`],
+      expertQuestions: [hi ? `'${uc}' के लिए जिले में पाला/मौसम सुरक्षा मानक क्या हैं?` : `What local thresholds and protection steps apply to ${uc} in my district?`],
+      monitoringActivities: [hi ? 'स्थानीय न्यूनतम रात्रि तापमान देखें।' : 'Monitor local overnight minimum temperatures.'],
+      disclaimer: hi ? assessment.references.disclaimerHi : assessment.references.disclaimerEn,
+    };
+  }
+
+  const elevated = assessment.indicators.filter((i) => i.level !== 'low');
   const frost = assessment.indicators.find((i) => i.id === 'frost');
   const rain = assessment.indicators.find((i) => i.id === 'heavyRainfall');
   const heat = assessment.indicators.find((i) => i.id === 'heatStress');
   const wind = assessment.indicators.find((i) => i.id === 'strongWinds');
   const water = assessment.indicators.find((i) => i.id === 'waterStress');
 
-  const intentMap: Partial<Record<QuestionIntent, RiskIndicator | undefined>> = {
-    frost,
-    rain,
-    heat,
-    wind,
-    water,
-  };
+  const frostScenario = signals.mentionedTemp !== null && signals.mentionedTemp <= cropProfile.thresholds.frost.moderate;
+  const heatScenario = signals.mentionedTemp !== null && signals.mentionedTemp >= cropProfile.thresholds.heatStress.moderate;
+  const rainScenario = signals.mentionedRainMm !== null && signals.mentionedRainMm >= cropProfile.thresholds.heavyRainfall24h.moderate;
+  const windScenario = signals.mentionedWindKmh !== null && signals.mentionedWindKmh >= cropProfile.thresholds.strongWindKmh.moderate;
+
+  const effectiveIntents = uniqueStrings([
+    ...signals.intents,
+    ...(frostScenario ? ['frost'] : []),
+    ...(heatScenario ? ['heat'] : []),
+    ...(rainScenario ? ['rain'] : []),
+    ...(windScenario ? ['wind'] : []),
+  ]) as QuestionIntent[];
+
+  const intentMap: Partial<Record<QuestionIntent, RiskIndicator | undefined>> = { frost, rain, heat, wind, water };
   const primaryIntent: QuestionIntent =
-    intents[0] ||
-    (elevated[0]?.id === 'heavyRainfall'
-      ? 'rain'
-      : elevated[0]?.id === 'heatStress'
-        ? 'heat'
-        : elevated[0]?.id === 'strongWinds'
-          ? 'wind'
-          : elevated[0]?.id === 'waterStress'
-            ? 'water'
-            : elevated[0]?.id === 'frost'
-              ? 'frost'
-              : 'monitor');
+    effectiveIntents[0] ||
+    (elevated[0]?.id === 'heavyRainfall' ? 'rain' : elevated[0]?.id === 'heatStress' ? 'heat' : elevated[0]?.id === 'strongWinds' ? 'wind' : elevated[0]?.id === 'waterStress' ? 'water' : elevated[0]?.id === 'frost' ? 'frost' : 'monitor');
   const focused = intentMap[primaryIntent];
   const focus = focused ? (hi ? focused.triggerHi : focused.triggerEn) : '';
 
-  const frostScenario = mentionedTemp !== null && mentionedTemp <= cropProfile.thresholds.frost.moderate;
-  const heatScenario = mentionedTemp !== null && mentionedTemp >= cropProfile.thresholds.heatStress.moderate;
+  const notes: string[] = [];
+  if (locMissing) {
+    notes.push(
+      hi
+        ? 'अभी कोई विशिष्ट गाँव या जिला चयनित नहीं है — सटीक स्थानीय पूर्वानुमान के लिए डैशबोर्ड पर स्थान चुनें।'
+        : 'No specific village or district is currently selected — please search your location on the Dashboard.',
+    );
+  }
+  if (signals.requestedCropId || signals.requestedStageId) {
+    notes.push(
+      hi ? `इस प्रश्न के अनुसार मूल्यांकन ${cropName} (${stageName}) पर किया गया है।` : `Assessing ${cropName} at the ${stageName} stage based on your question.`,
+    );
+  }
+  if (frostScenario && signals.mentionedTemp !== null) {
+    const isCrit = signals.mentionedTemp <= cropProfile.thresholds.frost.critical;
+    const isHigh = signals.mentionedTemp <= cropProfile.thresholds.frost.high;
+    notes.push(
+      hi
+        ? `आपने प्रश्न में ${signals.mentionedTemp}°C तापमान बताया है — ${cropName} के लिए यह ${isCrit ? `गंभीर (Critical, ≤ ${cropProfile.thresholds.frost.critical}°C)` : isHigh ? `अधिक (High, ≤ ${cropProfile.thresholds.frost.high}°C)` : `सतर्कता (Watch, ≤ ${cropProfile.thresholds.frost.moderate}°C)`} श्रेणी में आता है।`
+        : `You mentioned ${signals.mentionedTemp}°C — for ${cropName}, this falls in the ${isCrit ? `Critical (≤ ${cropProfile.thresholds.frost.critical}°C)` : isHigh ? `High (≤ ${cropProfile.thresholds.frost.high}°C)` : `Frost Watch (≤ ${cropProfile.thresholds.frost.moderate}°C)`} band.`,
+    );
+  }
+  if (heatScenario && signals.mentionedTemp !== null) {
+    notes.push(
+      hi
+        ? `आपने ${signals.mentionedTemp}°C तापमान बताया है — यह ${cropName} की ताप तनाव सीमा (≥ ${cropProfile.thresholds.heatStress.moderate}°C) से अधिक है।`
+        : `You mentioned ${signals.mentionedTemp}°C — this exceeds ${cropName}'s heat stress threshold (≥ ${cropProfile.thresholds.heatStress.moderate}°C).`,
+    );
+  }
+  if (rainScenario && signals.mentionedRainMm !== null) {
+    notes.push(
+      hi
+        ? `आपने ${signals.mentionedRainMm} मिमी वर्षा बताई है — यह जलभराव सीमा (≥ ${cropProfile.thresholds.heavyRainfall24h.moderate} मिमी) से अधिक है।`
+        : `You mentioned ${signals.mentionedRainMm} mm of expected rainfall — this exceeds ${cropName}'s waterlogging threshold (≥ ${cropProfile.thresholds.heavyRainfall24h.moderate} mm).`,
+    );
+  }
 
-  let scenarioNote = '';
-  if (frostScenario) {
-    const isCrit = mentionedTemp <= cropProfile.thresholds.frost.critical;
-    scenarioNote = hi
-      ? ` आपने प्रश्न में ${mentionedTemp}°C तापमान का उल्लेख किया है — ${cropName} के लिए यह ${isCrit ? 'गंभीर (Critical)' : 'संभावित'} पाला सीमा (≤ ${cropProfile.thresholds.frost.moderate}°C) के भीतर है।`
-      : ` You mentioned ${mentionedTemp}°C in your question — for ${cropName}, this crosses the ${isCrit ? 'Critical' : 'Frost Watch'} band (≤ ${cropProfile.thresholds.frost.moderate}°C).`;
-  } else if (heatScenario) {
-    scenarioNote = hi
-      ? ` आपने प्रश्न में ${mentionedTemp}°C तापमान का उल्लेख किया है — यह ${cropName} की ताप तनाव सीमा (≥ ${cropProfile.thresholds.heatStress.moderate}°C) से ऊपर है।`
-      : ` You mentioned ${mentionedTemp}°C in your question — this exceeds ${cropName}'s heat stress threshold (≥ ${cropProfile.thresholds.heatStress.moderate}°C).`;
+  let guardrailPrefix = '';
+  if (signals.guardrail === 'false_guarantee') {
+    guardrailPrefix = hi
+      ? 'नहीं — KisanShield फसल नुकसान न होने की गारंटी नहीं दे सकता। '
+      : 'No — KisanShield cannot guarantee zero crop damage; forecasts carry uncertainty and local field conditions vary. ';
+  } else if (signals.guardrail === 'crop_loss_percent') {
+    guardrailPrefix = hi
+      ? 'KisanShield फसल नुकसान का सटीक प्रतिशत (%) नहीं बता सकता — ये केवल मौसम-आधारित जोखिम श्रेणियाँ हैं। '
+      : 'KisanShield cannot predict an exact percentage of crop destruction or yield loss — its indicators are illustrative weather-exposure bands only. ';
+  } else if (signals.guardrail === 'chemical_safety') {
+    guardrailPrefix = hi
+      ? 'KisanShield किसी भी रासायनिक कीटनाशक या दवा की सटीक मात्रा नहीं बताता; केवल KVK से सलाह लें। नीचे सुरक्षित गैर-रासायनिक उपाय हैं। '
+      : 'KisanShield never prescribes chemical pesticides or spray dosages; consult a licensed agronomist or KVK. Below are safe non-chemical precautions. ';
   }
 
   const potentialRisks: string[] = [];
+  if (signals.guardrail === 'false_guarantee') {
+    potentialRisks.push(hi ? 'कोई गारंटी नहीं: मौसम और खेत की सूक्ष्म परिस्थितियाँ जोखिम बदल सकती हैं।' : 'No damage guarantee: Microclimate and crop vigor create unavoidable uncertainty.');
+  }
+  if (signals.guardrail === 'crop_loss_percent') {
+    potentialRisks.push(hi ? 'सटीक नुकसान % उपलब्ध नहीं: केवल मौसम जोखिम स्तर दर्शाया जाता है।' : 'Exact loss % unavailable: Weather heuristics cannot quantify exact yield loss.');
+  }
+  if (signals.guardrail === 'chemical_safety') {
+    potentialRisks.push(hi ? 'रासायनिक सुरक्षा: अनधिकृत मात्रा से फसल नुकसान हो सकता है।' : 'Chemical safety: Unverified dosages risk crop injury and residue hazards.');
+  }
   if (frostScenario) {
     potentialRisks.push(
       hi
-        ? `प्रश्न-आधारित परिदृश्य (${mentionedTemp}°C पाला जोखिम): ${cropName} (${stageName}) को पाले से नुकसान का उच्च/गंभीर खतरा हो सकता है।`
-        : `Reported scenario (${mentionedTemp}°C Frost Risk): Tender ${cropName} (${stageName}) faces elevated frost injury exposure.`,
+        ? `प्रश्न-आधारित परिदृश्य (${signals.mentionedTemp}°C पाला जोखिम): ${cropName} (${stageName}) को पाले से गंभीर खतरा हो सकता है।`
+        : `Reported scenario (${signals.mentionedTemp}°C Frost Risk): Tender ${cropName} (${stageName}) tissues face elevated frost injury risk.`,
     );
   }
   if (heatScenario) {
     potentialRisks.push(
       hi
-        ? `प्रश्न-आधारित परिदृश्य (${mentionedTemp}°C ताप तनाव): ${cropName} (${stageName}) में फूल/नमी तनाव बढ़ सकता है।`
-        : `Reported scenario (${mentionedTemp}°C Heat Stress): ${cropName} (${stageName}) faces elevated thermal stress risk.`,
+        ? `प्रश्न-आधारित परिदृश्य (${signals.mentionedTemp}°C ताप तनाव): ${cropName} (${stageName}) में फूल/नमी तनाव बढ़ सकता है।`
+        : `Reported scenario (${signals.mentionedTemp}°C Heat Stress): ${cropName} (${stageName}) faces elevated thermal stress risk.`,
+    );
+  }
+  if (rainScenario) {
+    potentialRisks.push(
+      hi
+        ? `प्रश्न-आधारित परिदृश्य (${signals.mentionedRainMm} मिमी भारी वर्षा): जड़ों में जलभराव व सड़न का खतरा बढ़ सकता है।`
+        : `Reported scenario (${signals.mentionedRainMm} mm Heavy Rainfall): High root-zone waterlogging exposure.`,
     );
   }
   if (elevated.length) {
     for (const i of elevated) {
       potentialRisks.push(hi ? `${i.nameHi} (${i.labelHi}): ${i.triggerHi}` : `${i.nameEn} (${i.labelEn}): ${i.triggerEn}`);
     }
-  } else if (focused) {
+  } else if (focused && !frostScenario && !heatScenario && !rainScenario) {
     potentialRisks.push(
       hi
         ? `लाइव पूर्वानुमान में ${focused.nameHi} अभी '${focused.labelHi}' (${focused.observedValue}) स्तर पर है: ${focused.triggerHi}`
         : `In the live forecast, ${focused.nameEn} is currently ${focused.labelEn} (${focused.observedValue}): ${focused.triggerEn}`,
     );
-  } else {
+  } else if (!potentialRisks.length) {
     potentialRisks.push(
-      hi
-        ? `${cropName} के लिए सभी पाँच मौसमी संकेतक अभी 'कम' श्रेणी में हैं।`
-        : `All five tracked weather indicators are currently Low for ${cropName}.`,
+      hi ? `${cropName} के लिए सभी पाँच मौसमी संकेतक अभी 'कम' श्रेणी में हैं।` : `All five tracked indicators are currently Low for ${cropName}.`,
     );
   }
 
-  const activeIntent: QuestionIntent = frostScenario ? 'frost' : heatScenario ? 'heat' : primaryIntent;
-  const details = buildIntentGuidance(activeIntent, cropName, stageName, hi);
-  const cropFallbackTips = hi ? cropProfile.offlineTipsHi : cropProfile.offlineTipsEn;
+  const directIrrigationAdvice: string[] = [];
+  if ((rainScenario || effectiveIntents.includes('rain')) && (signals.asksToIrrigate || effectiveIntents.includes('water'))) {
+    const hasWind = effectiveIntents.includes('wind') || windScenario;
+    directIrrigationAdvice.push(
+      hi
+        ? `आज/आज रात सिंचाई न करें: आगामी ${rainScenario ? `${signals.mentionedRainMm} मिमी ` : ''}बारिश${hasWind ? ' और तेज़ हवाओं' : ''} के कारण सिंचाई करने से जलभराव${hasWind ? ' व फसल गिरने (लॉजिंग) का खतरा' : ''} बढ़ेगा।`
+        : `Do NOT irrigate today or tonight: Upcoming ${rainScenario ? `${signals.mentionedRainMm} mm ` : ''}rainfall${hasWind ? ' combined with strong winds' : ''} makes irrigation counterproductive — extra water increases waterlogging${hasWind ? ' and softens root anchorage, raising lodging risk' : ''}.`,
+    );
+  }
+
+  const intentsToRender = effectiveIntents.length ? effectiveIntents : [primaryIntent];
+  const mergedPrecautions: string[] = [];
+  const mergedMonitoring: string[] = [];
+  const mergedQuestions: string[] = [];
+  for (const intent of intentsToRender) {
+    const details = buildIntentGuidance(intent, cropName, stageName, hi, assessment.crop.id);
+    mergedPrecautions.push(...details.precautions);
+    mergedMonitoring.push(...details.monitoring);
+    mergedQuestions.push(details.expertQuestion);
+  }
 
   return {
     mode: 'offline-fallback',
     modelId: 'kisanshield-local-rules',
-    language,
-    weatherExplanation: hi
-      ? `${locationLabel} में ${cropName} (${stageName}) के लिए लाइव पूर्वानुमान में न्यूनतम तापमान ${m.minTemp}°C, अधिकतम ${m.maxTemp}°C, 24 घंटे बारिश ${m.rain24h} मिमी और हवा ${m.maxWind} किमी/घंटा अनुमानित है।${focus ? ' ' + focus : ''}${scenarioNote}`
-      : `For ${cropName} (${stageName}) near ${locationLabel}, the live forecast spans ${m.minTemp}°C to ${m.maxTemp}°C, with ${m.rain24h} mm 24h rain and ${m.maxWind} km/h peak wind.${focus ? ' ' + focus : ''}${scenarioNote}`,
+    language: effectiveLang,
+    weatherExplanation: `${guardrailPrefix}${
+      hi
+        ? `${locText} में ${cropName} (${stageName}) के लिए लाइव पूर्वानुमान में न्यूनतम तापमान ${m.minTemp}°C, अधिकतम ${m.maxTemp}°C, 24 घंटे बारिश ${m.rain24h} मिमी और हवा ${m.maxWind} किमी/घंटा अनुमानित है।`
+        : `For ${cropName} (${stageName}) near ${locText}, the live forecast spans ${m.minTemp}°C to ${m.maxTemp}°C, with ${m.rain24h} mm 24h rain and ${m.maxWind} km/h peak wind.`
+    }${focus ? ' ' + focus : ''}${notes.length ? ' ' + notes.join(' ') : ''}`,
     potentialRisks,
     precautionaryGuidance: uniqueStrings([
-      ...(activeIntent === 'monitor' ? cropFallbackTips : details.precautions),
+      ...directIrrigationAdvice,
+      ...(signals.guardrail === 'chemical_safety'
+        ? [hi ? 'गैर-रासायनिक प्रबंधन अपनाएँ और स्प्रे हेतु केवल KVK से सलाह लें।' : 'Use non-chemical protective practices and obtain chemical recommendations only from your local KVK or licensed agronomist.']
+        : []),
+      ...mergedPrecautions,
       ...elevated.map((i) => (hi ? i.guidanceHi : i.guidanceEn)),
     ]),
     expertQuestions: uniqueStrings([
-      details.expertQuestion,
+      ...mergedQuestions,
       hi ? assessment.references.expertQuestionHi : assessment.references.expertQuestionEn,
       hi
-        ? 'क्या स्थानीय KVK या IMD जिला सलाह में आज रात के लिए कोई विशेष चेतावनी है?'
-        : 'Is there any updated district IMD Agromet alert for tonight?',
+        ? `क्या ${locMissing ? 'मेरे क्षेत्र' : locText} के लिए IMD की ओर से कोई ताज़ा जिला सलाह जारी हुई है?`
+        : `Is there any updated district IMD Agromet alert for ${locMissing ? 'my area' : locText}?`,
     ]),
-    monitoringActivities: uniqueStrings(details.monitoring),
+    monitoringActivities: uniqueStrings(mergedMonitoring),
     disclaimer: hi ? assessment.references.disclaimerHi : assessment.references.disclaimerEn,
   };
 }
