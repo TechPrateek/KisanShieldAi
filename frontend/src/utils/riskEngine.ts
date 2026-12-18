@@ -642,14 +642,24 @@ export function simulateWeatherAssessment(params: {
   stageId: GrowthStageId;
 }): CropRiskAssessment {
   const now = new Date();
-  const times = Array.from({ length: 24 }, (_, i) => new Date(now.getTime() + i * 3600_000).toISOString().slice(0, 16));
+  const istBaseDate = new Date(now.getTime() + 5.5 * 3600_000).toISOString().slice(0, 10);
+  const times = Array.from({ length: 24 }, (_, i) => `${istBaseDate}T${String(i).padStart(2, '0')}:00`);
   const temps = times.map((_, i) => {
-    const ratio = Math.sin(((i - 4) / 24) * Math.PI * 2) * 0.5 + 0.5;
+    const ratio = i <= 5
+      ? 0.5 + 0.5 * Math.cos(((i + 10) / 15) * Math.PI)
+      : i <= 14
+        ? 0.5 - 0.5 * Math.cos(((i - 5) / 9) * Math.PI)
+        : 0.5 + 0.5 * Math.cos(((i - 14) / 15) * Math.PI);
     return Number((params.minTemp + (params.maxTemp - params.minTemp) * ratio).toFixed(1));
   });
   const perHourRain = Number((params.rain24h / 6).toFixed(2));
   const precip = times.map((_, i) => (i >= 6 && i < 12 ? perHourRain : 0));
-  const dailyRain = Array.from({ length: 7 }, (_, d) => (d === 0 ? params.rain24h : d < 7 - params.dryDays ? 4 : 0));
+  const clampedDry = Math.max(0, Math.min(7, Math.round(params.dryDays)));
+  const dailyRain = Array.from({ length: 7 }, (_, d) => {
+    if (d === 0) return params.rain24h;
+    if (d === 1) return 0;
+    return d <= clampedDry ? 0 : 1.2;
+  });
 
   const synthetic: WeatherForecast = {
     source: 'demo',
@@ -663,7 +673,7 @@ export function simulateWeatherAssessment(params: {
       apparentTemperature: params.minTemp,
       humidity: params.humidity,
       windSpeed: params.windKmh,
-      windGusts: Math.round(params.windKmh * 1.25),
+      windGusts: params.windKmh,
       precipitation: perHourRain,
       rainProbability: params.rain24h > 0 ? 80 : 10,
       soilTemperature: null,
@@ -679,7 +689,7 @@ export function simulateWeatherAssessment(params: {
       relative_humidity_2m: Array(24).fill(params.humidity),
       precipitation: precip,
       wind_speed_10m: Array(24).fill(params.windKmh),
-      wind_gusts_10m: Array(24).fill(Math.round(params.windKmh * 1.25)),
+      wind_gusts_10m: Array(24).fill(params.windKmh),
     },
     daily: {
       time: Array.from({ length: 7 }, (_, d) => new Date(now.getTime() + d * 86400_000).toISOString().slice(0, 10)),

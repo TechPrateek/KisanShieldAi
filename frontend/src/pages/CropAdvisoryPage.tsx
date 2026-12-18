@@ -42,6 +42,7 @@ export const CropAdvisoryPage: React.FC<CropAdvisoryPageProps> = ({
   const [simRain, setSimRain] = useState(5);
   const [simWind, setSimWind] = useState(14);
   const [simHumidity, setSimHumidity] = useState(58);
+  const [simDryDays, setSimDryDays] = useState(3);
 
   const simAssessment = simulateWeatherAssessment({
     minTemp: simMinTemp,
@@ -49,7 +50,7 @@ export const CropAdvisoryPage: React.FC<CropAdvisoryPageProps> = ({
     rain24h: simRain,
     windKmh: simWind,
     humidity: simHumidity,
-    dryDays: simRain > 0 ? 1 : 6,
+    dryDays: simDryDays,
     cropId: simCrop,
     stageId: simStage,
   });
@@ -260,6 +261,22 @@ export const CropAdvisoryPage: React.FC<CropAdvisoryPageProps> = ({
                 className="w-full accent-emerald-700"
               />
             </label>
+
+            <label className="block space-y-1 text-sm">
+              <div className="flex justify-between font-semibold">
+                <span>{hi ? 'लगातार सूखे दिन' : 'Consecutive Dry Days'}</span>
+                <span className="font-extrabold">{simDryDays}</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={14}
+                step={1}
+                value={simDryDays}
+                onChange={(e) => setSimDryDays(Number(e.target.value))}
+                className="w-full accent-emerald-700"
+              />
+            </label>
           </div>
 
           <div className="space-y-3">
@@ -273,13 +290,22 @@ export const CropAdvisoryPage: React.FC<CropAdvisoryPageProps> = ({
             {simAssessment.indicators.map((ind) => (
               <div
                 key={ind.id}
-                className="p-3.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-1"
+                className="p-3.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-1.5"
               >
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="font-bold text-sm">{hi ? ind.nameHi : ind.nameEn}</span>
-                  <RiskBadge level={ind.level} language={language} />
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-[var(--text-secondary)]">{ind.observedValue}</span>
+                    <RiskBadge level={ind.level} language={language} />
+                  </div>
                 </div>
+                <p className="text-[11px] text-[var(--text-secondary)]">
+                  {hi ? ind.thresholdSummaryHi : ind.thresholdSummaryEn}
+                </p>
                 <p className="text-xs text-[var(--text-secondary)]">{hi ? ind.triggerHi : ind.triggerEn}</p>
+                <p className="text-xs font-semibold text-[var(--text-primary)]">
+                  {hi ? ind.guidanceHi : ind.guidanceEn}
+                </p>
               </div>
             ))}
           </div>

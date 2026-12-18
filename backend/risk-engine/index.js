@@ -374,19 +374,25 @@ function simulateWeatherAssessment({
   stageId = 'vegetative',
 }) {
   const now = new Date();
-  const times = Array.from({ length: 24 }, (_, i) => {
-    const d = new Date(now.getTime() + i * 3600_000);
-    return d.toISOString().slice(0, 16);
-  });
+  const istBaseDate = new Date(now.getTime() + 5.5 * 3600_000).toISOString().slice(0, 10);
+  const times = Array.from({ length: 24 }, (_, i) => `${istBaseDate}T${String(i).padStart(2, '0')}:00`);
   const temps = times.map((_, i) => {
-    const ratio = Math.sin(((i - 4) / 24) * Math.PI * 2) * 0.5 + 0.5;
+    // Realistic IST diurnal curve: minTemp at 05:00 IST, maxTemp at 14:00 IST
+    const ratio = i <= 5
+      ? 0.5 + 0.5 * Math.cos(((i + 10) / 15) * Math.PI)
+      : i <= 14
+        ? 0.5 - 0.5 * Math.cos(((i - 5) / 9) * Math.PI)
+        : 0.5 + 0.5 * Math.cos(((i - 14) / 15) * Math.PI);
     return Number((minTemp + (maxTemp - minTemp) * ratio).toFixed(1));
   });
   const perHourRain = Number((rain24h / 6).toFixed(2));
   const precip = times.map((_, i) => (i >= 6 && i < 12 ? perHourRain : 0));
+  const clampedDry = Math.max(0, Math.min(7, Math.round(dryDays)));
+  // Keep Day 1 at 0 so synthetic future days never leak into 24h rainfall max
   const dailyRain = Array.from({ length: 7 }, (_, d) => {
     if (d === 0) return rain24h;
-    return d < 7 - dryDays ? 4 : 0;
+    if (d === 1) return 0;
+    return d <= clampedDry ? 0 : 1.2;
   });
 
   const syntheticWeather = {
@@ -396,7 +402,7 @@ function simulateWeatherAssessment({
       relative_humidity_2m: Array(24).fill(humidity),
       precipitation: precip,
       wind_speed_10m: Array(24).fill(windKmh),
-      wind_gusts_10m: Array(24).fill(Math.round(windKmh * 1.25)),
+      wind_gusts_10m: Array(24).fill(windKmh),
     },
     daily: {
       time: Array.from({ length: 7 }, (_, d) => {
@@ -412,7 +418,7 @@ function simulateWeatherAssessment({
 
   return {
     hypothetical: true,
-    inputs: { minTemp, maxTemp, rain24h, windKmh, humidity, dryDays },
+    inputs: { minTemp, maxTemp, rain24h, windKmh, humidity, dryDays: clampedDry },
     assessment: assessCropRisks(syntheticWeather, cropId, stageId),
   };
 }

@@ -89,4 +89,13 @@ describe('KisanShield Frontend & Risk Engine', () => {
       expect(screen.queryByText('Kasna Ridge Field')).not.toBeInTheDocument();
     });
   });
+
+  it('renders Consecutive Dry Days slider and guidance recommendations in Risk Simulator', async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /Try Live Demo/i }));
+
+    fireEvent.click(screen.getByRole('button', { name: /Crop Advisory/i }));
+    expect(await screen.findByText('Consecutive Dry Days')).toBeInTheDocument();
+    expect(screen.getByText(/Consider light evening irrigation if soil is dry/i)).toBeInTheDocument();
+  });
 });
